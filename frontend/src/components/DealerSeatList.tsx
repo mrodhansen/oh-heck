@@ -144,7 +144,7 @@ function SeatCard({
   return (
     <div
       className={cn(
-        'flex w-full min-h-stepper cursor-grab flex-wrap items-center gap-2 rounded-btn border border-line bg-surface px-2 py-3 pl-3.5 text-left text-grey-900 touch-none',
+        'flex w-full min-h-stepper flex-wrap items-center gap-2 rounded-btn border border-line bg-surface py-3 pl-3.5 pr-0 text-left text-grey-900 touch-pan-y',
         selected && 'border-grey-700 bg-sand-100 shadow-inset-sel',
         lifted && 'cursor-grabbing shadow-float',
         !lifted && 'active:bg-sand-100',
@@ -154,7 +154,7 @@ function SeatCard({
         type="button"
         role="radio"
         aria-checked={selected}
-        className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left text-inherit"
+        className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left text-inherit touch-pan-y"
         onClick={onSelect}
       >
         <span
@@ -172,7 +172,7 @@ function SeatCard({
       </button>
       <button
         type="button"
-        className="flex size-10 shrink-0 cursor-grab flex-col items-center justify-center gap-0.5 border-0 bg-transparent p-0 touch-none active:cursor-grabbing"
+        className="flex min-h-11 w-11 shrink-0 cursor-grab flex-col items-center justify-center gap-0.5 self-stretch border-0 bg-transparent p-0 touch-none active:cursor-grabbing"
         aria-label={`Reorder ${name}`}
         {...handleProps}
       >
