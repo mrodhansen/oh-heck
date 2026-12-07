@@ -29,8 +29,8 @@ type Props = {
 };
 
 export function SuperScorerPlay({ game, current, saving, onSave }: Props) {
-  const [suit, setSuit] = useState<Suit | null>(null);
   const [rank, setRank] = useState<Rank | null>(null);
+  const [suit, setSuit] = useState<Suit | null>(null);
 
   const storedPlays = useMemo(() => playsFromRound(current), [current]);
   const view = useMemo(
@@ -57,9 +57,9 @@ export function SuperScorerPlay({ game, current, saving, onSave }: Props) {
     ? game.players.find((p) => p.id === lastCompleted.winnerPlayerId)
     : null;
 
-  function pickSuit(next: Suit) {
-    setSuit(next);
-    setRank(null);
+  function pickRank(next: Rank) {
+    setRank(next);
+    setSuit(null);
   }
 
   async function playCard(card: CardJson) {
@@ -79,15 +79,15 @@ export function SuperScorerPlay({ game, current, saving, onSave }: Props) {
         ],
       });
     }
-    setSuit(null);
     setRank(null);
+    setSuit(null);
   }
 
-  function pickRank(next: Rank) {
-    if (!suit) return;
-    const card = { s: suit, r: next };
+  function pickSuit(next: Suit) {
+    if (!rank || saving) return;
+    const card = { s: next, r: rank };
     if (usedKeys.has(cardKey(card))) return;
-    setRank(next);
+    setSuit(next);
     void playCard(card);
   }
 
@@ -98,8 +98,8 @@ export function SuperScorerPlay({ game, current, saving, onSave }: Props) {
       card: { s: p.s, r: p.r },
     }));
     await onSave({ trumpCard: view.trumpCard, plays: nextPlays });
-    setSuit(null);
     setRank(null);
+    setSuit(null);
   }
 
   const canUndo = storedPlays.length > 0;
@@ -186,12 +186,12 @@ export function SuperScorerPlay({ game, current, saving, onSave }: Props) {
           </p>
 
           <CardPicker
-            selectedSuit={suit}
             selectedRank={rank}
+            selectedSuit={suit}
             usedKeys={usedKeys}
             disabled={saving}
-            onSelectSuit={pickSuit}
             onSelectRank={pickRank}
+            onSelectSuit={pickSuit}
           />
         </div>
       </div>

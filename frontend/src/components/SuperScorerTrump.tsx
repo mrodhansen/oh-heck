@@ -9,21 +9,21 @@ type Props = {
 };
 
 export function SuperScorerTrump({ saving, onSave }: Props) {
-  const [suit, setSuit] = useState<Suit | null>(null);
   const [rank, setRank] = useState<Rank | null>(null);
-
-  function pickSuit(next: Suit) {
-    setSuit(next);
-    setRank(null);
-  }
+  const [suit, setSuit] = useState<Suit | null>(null);
 
   function pickRank(next: Rank) {
-    if (!suit || saving) return;
-    const card = { s: suit, r: next };
     setRank(next);
+    setSuit(null);
+  }
+
+  function pickSuit(next: Suit) {
+    if (!rank || saving) return;
+    const card = { s: next, r: rank };
+    setSuit(next);
     void onSave(card).then(() => {
-      setSuit(null);
       setRank(null);
+      setSuit(null);
     });
   }
 
@@ -31,12 +31,12 @@ export function SuperScorerTrump({ saving, onSave }: Props) {
     <div className={playMiddle}>
       <div className="flex min-h-0 flex-col gap-2.5 overflow-auto px-0.5 pb-2">
         <CardPicker
-          selectedSuit={suit}
           selectedRank={rank}
+          selectedSuit={suit}
           usedKeys={new Set()}
           disabled={saving}
-          onSelectSuit={pickSuit}
           onSelectRank={pickRank}
+          onSelectSuit={pickSuit}
         />
       </div>
     </div>
