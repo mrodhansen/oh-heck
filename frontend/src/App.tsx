@@ -5,6 +5,7 @@ import { HomePage } from './pages/HomePage';
 import { NewGamePage } from './pages/NewGamePage';
 import { GamePage } from './pages/GamePage';
 import { StatsPage } from './pages/StatsPage';
+import { StatsChatPage } from './pages/StatsChatPage';
 import { RulesPage } from './pages/RulesPage';
 import { AccountPage } from './pages/AccountPage';
 import { ClaimableGamesPage } from './pages/ClaimableGamesPage';
@@ -38,7 +39,7 @@ export function App() {
     pathname.startsWith('/play/tournaments/') &&
     pathname !== '/play/tournaments';
   const hideChrome = inGame || inLive || inTournamentDeep;
-  const onStats = pathname === '/stats';
+  const onStats = pathname === '/stats' || pathname.startsWith('/stats/');
   const onUpload = pathname === '/play/upload';
   const wideDesktop = onStats || onUpload;
 
@@ -103,6 +104,7 @@ export function App() {
           <Route path="/play/tournaments/:id" element={<TournamentPage />} />
           <Route path="/games/:id/tv" element={<TvScoreboardPage />} />
           <Route path="/games/:id" element={<GamePage />} />
+          <Route path="/stats/chat" element={<StatsChatPage />} />
           <Route path="/stats" element={<StatsPage />} />
           <Route path="/account" element={<AccountPage />} />
           <Route path="/account/claimable" element={<ClaimableGamesPage />} />

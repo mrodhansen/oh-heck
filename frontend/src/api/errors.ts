@@ -17,6 +17,7 @@ export const ApiErrorCode = {
   UNAUTHORIZED: 'UNAUTHORIZED',
   FORBIDDEN: 'FORBIDDEN',
   CONFLICT: 'CONFLICT',
+  RATE_LIMITED: 'RATE_LIMITED',
   VALIDATION: 'VALIDATION',
   BAD_REQUEST: 'BAD_REQUEST',
   INTERNAL: 'INTERNAL',
@@ -127,6 +128,56 @@ export function isApiStarting(err: unknown): boolean {
   return err instanceof ApiStartingError;
 }
 
+export function extractResetAt(details?: string[]): Date | null {
+  if (!details) return null;
+  for (const item of details) {
+    if (!item.startsWith('resetAt:')) continue;
+    const raw = item.slice('resetAt:'.length).trim();
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return null;
+}
+
+export function formatResetAtNotice(
+  resetAt: Date,
+  featureLabel = 'the chat',
+  now = new Date(),
+): string {
+  const diffMs = Math.max(60_000, resetAt.getTime() - now.getTime());
+  const timeStr = resetAt.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  const totalMinutes = Math.ceil(diffMs / 60_000);
+  if (totalMinutes < 60) {
+    return `You've reached your limit. You can use ${featureLabel} again in ${totalMinutes} minute${totalMinutes === 1 ? '' : 's'} (at ${timeStr}).`;
+  }
+  const sameDay =
+    resetAt.getFullYear() === now.getFullYear() &&
+    resetAt.getMonth() === now.getMonth() &&
+    resetAt.getDate() === now.getDate();
+  if (sameDay) {
+    return `You've reached your limit. You can use ${featureLabel} again today at ${timeStr}.`;
+  }
+  return `You've reached your limit. You can use ${featureLabel} again tomorrow at ${timeStr}.`;
+}
+
+export function formatRateLimitNotice(
+  err: unknown,
+  featureLabel = 'the chat',
+  now = new Date(),
+): string | null {
+  if (!(err instanceof HttpError) || err.code !== ApiErrorCode.RATE_LIMITED) {
+    return null;
+  }
+  const resetAt = extractResetAt(err.details);
+  if (resetAt) {
+    return formatResetAtNotice(resetAt, featureLabel, now);
+  }
+  return err.message;
+}
+
 function codeFromStatus(status: number, message = ''): ApiErrorCode {
   const m = message.toLowerCase();
   if (
@@ -150,6 +201,7 @@ function codeFromStatus(status: number, message = ''): ApiErrorCode {
   if (status === 401) return ApiErrorCode.UNAUTHORIZED;
   if (status === 403) return ApiErrorCode.FORBIDDEN;
   if (status === 409) return ApiErrorCode.CONFLICT;
+  if (status === 429) return ApiErrorCode.RATE_LIMITED;
   if (status === 400) return ApiErrorCode.BAD_REQUEST;
   if (status >= 500) return ApiErrorCode.INTERNAL;
   return ApiErrorCode.UNKNOWN;
@@ -160,6 +212,7 @@ function fallbackForStatus(status: number): string {
   if (status === 403) return 'You cannot do that';
   if (status === 404) return 'Not found';
   if (status === 409) return 'That conflicts with existing data';
+  if (status === 429) return 'Too many requests — please wait and try again';
   if (status === 400) return 'Invalid request';
   if (status >= 500) return 'Something went wrong on the server';
   return `Request failed (${status})`;

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ApiErrorCode,
   ApiStartingError,
+  formatRateLimitNotice,
   HttpError,
   isApiStarting,
   isNetworkFailure,
@@ -77,5 +78,27 @@ describe('isNetworkFailure', () => {
         new HttpError('Nope', 404, ApiErrorCode.NOT_FOUND),
       ),
     ).toBe(false);
+  });
+});
+
+describe('formatRateLimitNotice', () => {
+  it('formats local reset time without quota numbers for 429 errors', () => {
+    const now = new Date('2026-12-07T20:00:00.000Z');
+    const inTenMin = new Date('2026-12-07T20:10:00.000Z');
+    const err = new HttpError(
+      'Limit reached',
+      429,
+      ApiErrorCode.RATE_LIMITED,
+      [`resetAt:${inTenMin.toISOString()}`],
+    );
+    const notice = formatRateLimitNotice(err, 'the chat', now);
+    expect(notice).toMatch(/reached your limit/i);
+    expect(notice).toMatch(/10 minutes/i);
+  });
+
+  it('returns null for non-429 errors', () => {
+    expect(
+      formatRateLimitNotice(new HttpError('Bad', 400, ApiErrorCode.BAD_REQUEST)),
+    ).toBeNull();
   });
 });

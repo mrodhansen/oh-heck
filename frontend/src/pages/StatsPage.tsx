@@ -109,8 +109,14 @@ export function StatsPage() {
     return (
       <div className={pageFit}>
         <div className={pageFitHeader}>
-          <div className={pageHeader}>
+          <div className={cn(pageHeader, 'items-center')}>
             <h2 className={pageTitle}>Stats</h2>
+            <Link
+              to="/stats/chat"
+              className={btnClass({ kind: 'default', size: 'sm' })}
+            >
+              Ask AI
+            </Link>
           </div>
         </div>
         <div className={pageFitBody}>
@@ -149,37 +155,45 @@ export function StatsPage() {
       <div className={pageFitHeader}>
         <div className={cn(pageHeader, 'items-center')}>
           <h2 className={pageTitle}>Stats</h2>
-          <button
-            type="button"
-            className={cn(
-              'flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap border-0 bg-transparent p-0 text-hint font-medium',
-              showAllPlayers ? 'text-grey-900' : muted,
-            )}
-            role="switch"
-            aria-checked={showAllPlayers}
-            onClick={() => {
-              setShowAllPlayers((v) => !v);
-              setSelectedPlayer(null);
-            }}
-          >
-            Show All Players
-            <span
-              className={cn(
-                'relative h-switch w-9 shrink-0 overflow-hidden rounded-full border',
-                showAllPlayers
-                  ? 'border-grey-800 bg-grey-800'
-                  : 'border-line-strong bg-sand-200',
-              )}
-              aria-hidden
+          <div className="flex shrink-0 items-center gap-2.5">
+            <Link
+              to="/stats/chat"
+              className={btnClass({ kind: 'default', size: 'sm' })}
             >
+              Ask AI
+            </Link>
+            <button
+              type="button"
+              className={cn(
+                'flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap border-0 bg-transparent p-0 text-hint font-medium',
+                showAllPlayers ? 'text-grey-900' : muted,
+              )}
+              role="switch"
+              aria-checked={showAllPlayers}
+              onClick={() => {
+                setShowAllPlayers((v) => !v);
+                setSelectedPlayer(null);
+              }}
+            >
+              Show All Players
               <span
                 className={cn(
-                  'absolute top-0.5 size-4 rounded-full bg-surface',
-                  showAllPlayers ? 'left-4' : 'left-0.5',
+                  'relative h-switch w-9 shrink-0 overflow-hidden rounded-full border',
+                  showAllPlayers
+                    ? 'border-grey-800 bg-grey-800'
+                    : 'border-line-strong bg-sand-200',
                 )}
-              />
-            </span>
-          </button>
+                aria-hidden
+              >
+                <span
+                  className={cn(
+                    'absolute top-0.5 size-4 rounded-full bg-surface',
+                    showAllPlayers ? 'left-4' : 'left-0.5',
+                  )}
+                />
+              </span>
+            </button>
+          </div>
         </div>
         <div className={cn(gameTabs, 'mt-2.5')} role="tablist">
           <button

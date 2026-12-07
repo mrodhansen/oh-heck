@@ -412,6 +412,53 @@ export type StatsBundle = {
   players: StatsPlayer[];
 };
 
+export type StatsChatStep = {
+  tool: 'run_sql' | 'get_schema' | 'get_player_directory';
+  purpose: string | null;
+  sql: string | null;
+  rowCount: number | null;
+  truncated: boolean;
+  error: string | null;
+};
+
+export type StatsChatThreadStatus = 'idle' | 'thinking' | 'failed';
+
+export type StatsChatSummary = {
+  id: string;
+  title: string;
+  status: StatsChatThreadStatus;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+};
+
+export type StatsChatSavedMessage = {
+  id: string;
+  position: number;
+  role: 'user' | 'assistant';
+  content: string;
+  model: string | null;
+  steps: StatsChatStep[];
+  createdAt: string;
+};
+
+export type StatsChatThreadDetail = {
+  id: string;
+  title: string;
+  status: StatsChatThreadStatus;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+  messages: StatsChatSavedMessage[];
+};
+
+export type StatsChatCancelResponse = {
+  deletedThread: boolean;
+  cancelledMessage: string | null;
+  thread: StatsChatThreadDetail | null;
+};
+
 export type StatsResponse = StatsBundle & {
   /** All table names, combined by name. */
   allPlayers?: StatsBundle;
@@ -977,6 +1024,63 @@ export const api = {
     const cached = await kvGet<StatsResponse>('stats');
     if (cached) return cached;
     throw new Error('Stats not available offline');
+  },
+
+  listStatsChats: async (): Promise<StatsChatSummary[]> => {
+    if (!isOnline()) {
+      throw new Error('Go online to view past chats');
+    }
+    return httpRequest<StatsChatSummary[]>('/stats/chats');
+  },
+
+  getStatsChat: async (id: string): Promise<StatsChatThreadDetail> => {
+    if (!isOnline()) {
+      throw new Error('Go online to load this chat');
+    }
+    return httpRequest<StatsChatThreadDetail>(`/stats/chats/${id}`);
+  },
+
+  deleteStatsChat: async (id: string): Promise<{ ok: true }> => {
+    if (!isOnline()) {
+      throw new Error('Go online to delete a chat');
+    }
+    return httpRequest<{ ok: true }>(`/stats/chats/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  retryStatsChat: async (id: string): Promise<StatsChatThreadDetail> => {
+    if (!isOnline()) {
+      throw new Error('Go online to retry this chat');
+    }
+    return httpRequest<StatsChatThreadDetail>(`/stats/chats/${id}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  cancelStatsChat: async (id: string): Promise<StatsChatCancelResponse> => {
+    if (!isOnline()) {
+      throw new Error('Go online to stop this chat');
+    }
+    return httpRequest<StatsChatCancelResponse>(`/stats/chats/${id}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  askStatsChat: async (
+    body: { threadId?: string; message: string },
+    opts?: { signal?: AbortSignal },
+  ): Promise<StatsChatThreadDetail> => {
+    if (!isOnline()) {
+      throw new Error('Go online to use Stats Chat');
+    }
+    return httpRequest<StatsChatThreadDetail>('/stats/chat', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: opts?.signal,
+    });
   },
 
   getRules: async (): Promise<OhHeckRules> => {

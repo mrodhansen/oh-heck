@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
-import { toUserMessage } from '../api/errors';
+import { formatRateLimitNotice, toUserMessage } from '../api/errors';
 import { EditRoundModal } from '../components/EditRoundModal';
 import { GameNotes } from '../components/GameNotes';
 import { Scoreboard } from '../components/Scoreboard';
+import { ToastNotice } from '../components/ToastNotice';
+import { useAuth } from '../useAuth';
 import { compressScorecardImage } from '../compressScorecardImage';
 import {
   draftFromParsed,
@@ -43,6 +45,7 @@ import {
 type Choice = 'file' | 'photo' | null;
 
 export function UploadGamePage() {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
@@ -50,6 +53,7 @@ export function UploadGamePage() {
   const [choice, setChoice] = useState<Choice>(null);
   const [draft, setDraft] = useState<ImportDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const [editRound, setEditRound] = useState<number | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -92,7 +96,12 @@ export function UploadGamePage() {
       setDraft(draftFromParsed(parsed, true));
       setChoiceOpen(false);
     } catch (e) {
-      setError(toUserMessage(e, 'Could not read that scorecard'));
+      const limitNotice = formatRateLimitNotice(e, 'scorecard scanning');
+      if (limitNotice) {
+        setToast(limitNotice);
+      } else {
+        setError(toUserMessage(e, 'Could not read that scorecard'));
+      }
     } finally {
       setReading(false);
     }
@@ -126,6 +135,7 @@ export function UploadGamePage() {
 
   return (
     <div className={pageFit}>
+      <ToastNotice message={toast} onClose={() => setToast(null)} />
       <div className={pageFitHeader}>
         <div className={pageHeader}>
           <h2 className={pageTitle}>Upload game</h2>
@@ -190,12 +200,20 @@ export function UploadGamePage() {
               type="button"
               className={cn(modeCard, 'cursor-pointer')}
               onClick={() => {
+                if (!user) {
+                  setError(
+                    'Sign in on the Account tab to scan a scorecard photo.',
+                  );
+                  return;
+                }
                 setChoice('photo');
                 photoRef.current?.click();
               }}
             >
               <span className={modeCardTitle}>Take picture of a scorecard?</span>
-              <span className={modeCardMeta}>Read the card with Grok</span>
+              <span className={modeCardMeta}>
+                {user ? 'Read the card with AI' : 'Sign in required'}
+              </span>
             </button>
             <Link to="/play/score" className={btnClass({ kind: 'ghost', block: true })}>
               Cancel
