@@ -122,6 +122,59 @@ describe('toCastBoardMessage', () => {
   it('accepts a normal-sized payload', () => {
     expect(() => assertCastMessageSize(toCastBoardMessage(game()))).not.toThrow();
   });
+
+  it('includes runningTotal across scored rounds and null for unscored rounds', () => {
+    const baseEntry = {
+      playerId: 'p0',
+      playerName: 'Ada',
+      seatIndex: 0,
+      bidPosition: 0,
+      isDealer: false,
+      isFirstBidder: true,
+      isLastBidder: false,
+      runningBidBefore: null,
+      made: null,
+      trickDelta: null,
+      absDelta: null,
+      isNilBid: null,
+      isNilMade: null,
+      cumulativeScore: null,
+      placeAfterRound: null,
+      scoreBehindLeader: null,
+    };
+    const msg = toCastBoardMessage(
+      game({
+        currentRound: 3,
+        rounds: [
+          round({
+            id: 'r1',
+            number: 1,
+            handSize: 7,
+            complete: true,
+            entries: [{ ...baseEntry, bid: 1, tricksTaken: 1, points: 6 }],
+          }),
+          round({
+            id: 'r2',
+            number: 2,
+            handSize: 6,
+            complete: true,
+            entries: [{ ...baseEntry, bid: 2, tricksTaken: 1, points: -1 }],
+          }),
+          round({
+            id: 'r3',
+            number: 3,
+            handSize: 5,
+            complete: false,
+            entries: [{ ...baseEntry, bid: 1, tricksTaken: null, points: null }],
+          }),
+        ],
+      }),
+    );
+
+    expect(msg.rounds[0]?.entries[0]?.runningTotal).toBe(6);
+    expect(msg.rounds[1]?.entries[0]?.runningTotal).toBe(5);
+    expect(msg.rounds[2]?.entries[0]?.runningTotal).toBeNull();
+  });
 });
 
 describe('getCastAppId', () => {

@@ -121,19 +121,23 @@
         return '';
       }
 
-      function cell(entry) {
+      function cell(entry, fallbackRunningTotal) {
         if (!entry || entry.points === null) {
           const bid = entry && entry.bid != null ? 'b' + entry.bid : '—';
           return '<td class="hint">' + esc(bid) + '</td>';
         }
         const made = entry.bid === entry.tricksTaken;
+        const total =
+          typeof entry.runningTotal === 'number'
+            ? entry.runningTotal
+            : fallbackRunningTotal;
         const pts = entry.points > 0 ? '+' + entry.points : String(entry.points);
         const cls = made ? '' : ' miss';
         const scoreCls = made ? 'score pos' : 'score neg';
         return (
           '<td class="' + cls + '"><span class="' + scoreCls + '">' +
-          esc(pts) + '</span><div class="hint">' +
-          esc(String(entry.tricksTaken) + '/' + String(entry.bid)) +
+          esc(String(total)) + '</span><div class="hint">' +
+          esc(pts + ' · ' + String(entry.tricksTaken) + '/' + String(entry.bid)) +
           '</div></td>'
         );
       }
@@ -166,6 +170,21 @@
             return '<th>' + esc(p.name) + '</th>';
           })
           .join('');
+        const runningByPlayer = {};
+        const totalsByRound = {};
+        msg.rounds
+          .slice()
+          .sort(function (a, b) {
+            return a.number - b.number;
+          })
+          .forEach(function (r) {
+            r.entries.forEach(function (e) {
+              if (e.points === null) return;
+              const next = (runningByPlayer[e.playerId] || 0) + e.points;
+              runningByPlayer[e.playerId] = next;
+              totalsByRound[r.number + ':' + e.playerId] = next;
+            });
+          });
         const rows = msg.rounds
           .map(function (r) {
             const fb = r.forceBurn ? ' <span class="hint">FB</span>' : '';
@@ -174,7 +193,7 @@
                 const e = r.entries.find(function (x) {
                   return x.playerId === p.id;
                 });
-                return cell(e);
+                return cell(e, totalsByRound[r.number + ':' + p.id]);
               })
               .join('');
             return (

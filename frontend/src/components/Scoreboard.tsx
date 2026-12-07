@@ -1,5 +1,10 @@
 import { GameDetail } from '../api';
 import {
+  buildRunningTotals,
+  formatAppliedPoints,
+  requireRunningTotal,
+} from './scoreboardTotals';
+import {
   btnClass,
   card,
   cn,
@@ -33,6 +38,7 @@ export function Scoreboard({
   showStandings = true,
 }: Props) {
   const orderedStandings = [...game.standings].sort((a, b) => a.place - b.place);
+  const runningTotals = buildRunningTotals(game.rounds);
   const isTv = variant === 'tv';
   const editRound = onEditRound;
   const showEditCol = Boolean(editRound) && !isTv;
@@ -70,7 +76,7 @@ export function Scoreboard({
 
       <section className={cn(card, isTv && 'flex h-auto flex-col')}>
         <h3 className={cn(sectionTitle, isTv && 'text-mode')}>Scoreboard</h3>
-        <div className={cn(tableScroll, isTv && 'overflow-visible')}>
+        <div className={isTv ? 'overflow-visible bg-surface' : tableScroll}>
           <table className="scoreboard">
             <thead>
               <tr>
@@ -111,6 +117,12 @@ export function Scoreboard({
                       );
                     }
                     const made = e.bid === e.tricksTaken;
+                    const runningTotal = requireRunningTotal(
+                      runningTotals,
+                      r.number,
+                      p.id,
+                    );
+                    const applied = formatAppliedPoints(e.points);
                     return (
                       <td
                         key={p.id}
@@ -120,10 +132,10 @@ export function Scoreboard({
                         )}
                       >
                         <span className={cn(score, made ? scorePos : scoreNeg)}>
-                          {e.points > 0 ? `+${e.points}` : e.points}
+                          {runningTotal}
                         </span>
-                        <div className={hint}>
-                          {e.tricksTaken}/{e.bid}
+                        <div className={cn(hint, 'tabular-nums')}>
+                          {applied} · {e.tricksTaken}/{e.bid}
                         </div>
                       </td>
                     );

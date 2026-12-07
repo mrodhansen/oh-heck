@@ -1,4 +1,8 @@
 import type { GameDetail } from '../api';
+import {
+  buildRunningTotals,
+  requireRunningTotal,
+} from '../components/scoreboardTotals';
 import { tvGameStatus } from './tvStatus';
 
 export const CAST_NAMESPACE = 'urn:x-cast:com.ohheck.board';
@@ -11,6 +15,7 @@ export type CastBoardEntry = {
   bid: number | null;
   tricksTaken: number | null;
   points: number | null;
+  runningTotal: number | null;
 };
 
 export type CastBoardRound = {
@@ -43,6 +48,7 @@ export type CastBoardMessage = {
 };
 
 export function toCastBoardMessage(game: GameDetail): CastBoardMessage {
+  const runningTotals = buildRunningTotals(game.rounds);
   return {
     type: 'board',
     name: game.name?.trim() || 'Oh Heck',
@@ -66,6 +72,10 @@ export function toCastBoardMessage(game: GameDetail): CastBoardMessage {
         bid: e.bid,
         tricksTaken: e.tricksTaken,
         points: e.points,
+        runningTotal:
+          e.points === null
+            ? null
+            : requireRunningTotal(runningTotals, r.number, e.playerId),
       })),
     })),
   };
