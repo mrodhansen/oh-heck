@@ -10,6 +10,20 @@
 
 Pages build var: `VITE_API_URL=https://oh-heck.mrodhansen.com/api` (hardcoded in `.github/workflows/deploy-pages.yml`).
 
+## AI provider (scorecard photo import)
+
+The photo import calls either Gemini or xAI, same OpenAI-compatible request shape.
+
+| Var | Meaning |
+|-----|---------|
+| `AI_PROVIDER` | `gemini` or `xai`. Unset means: Gemini when `GEMINI_API_KEY` is set, otherwise xAI. |
+| `GEMINI_API_KEY` | Google AI Studio key. |
+| `GEMINI_VISION_MODEL` | Defaults to `gemini-4-hydrogen`. |
+| `XAI_API_KEY`, `OPENCODE_AUTH_PATH` | The xAI fallback, unchanged. |
+
+Gemini goes through `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`.
+In prod these are compose service env on the box (`mrodhansen-box/docker-compose.yml`), never baked into the image.
+
 ## Deploy order (always)
 
 1. API: push `backend/**` (or `workflow_dispatch` on `Deploy API to box`). `.github/workflows/deploy-box.yml` builds `box-oh-heck:latest`, `docker load`s it, recreates **only** `oh-heck`.

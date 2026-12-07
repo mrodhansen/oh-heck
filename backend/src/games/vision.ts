@@ -1,8 +1,64 @@
 import { BadRequestException } from '@nestjs/common';
-import { resolveGrokConfig, type GrokConfig } from './grok-auth';
+import { resolveGrokConfig } from './grok-auth';
 
 const XAI_CHAT_URL = 'https://api.x.ai/v1/chat/completions';
+const GEMINI_CHAT_URL =
+  'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 const MAX_IMAGE_CHARS = 5_500_000;
+
+export type VisionProvider = 'gemini' | 'xai';
+
+export type VisionConfig = {
+  provider: VisionProvider;
+  url: string;
+  apiKey: string;
+  model: string;
+};
+
+/**
+ * Which model reads the scorecard.
+ *
+ * AI_PROVIDER wins when set. Otherwise a GEMINI_API_KEY means Gemini, so an
+ * existing xAI setup keeps working untouched.
+ */
+export function visionProvider(env = process.env): VisionProvider {
+  const raw = env.AI_PROVIDER?.trim().toLowerCase();
+  if (!raw) {
+    return env.GEMINI_API_KEY?.trim() ? 'gemini' : 'xai';
+  }
+  if (raw === 'gemini' || raw === 'xai') {
+    return raw;
+  }
+  throw new BadRequestException(
+    `AI_PROVIDER must be "gemini" or "xai", got "${raw}"`,
+  );
+}
+
+export async function resolveVisionConfig(
+  env = process.env,
+): Promise<VisionConfig> {
+  const provider = visionProvider(env);
+  if (provider === 'gemini') {
+    const apiKey = env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      throw new BadRequestException(
+        'AI_PROVIDER=gemini but GEMINI_API_KEY is not set',
+      );
+    }
+    return {
+      provider,
+      url: GEMINI_CHAT_URL,
+      apiKey,
+      model:
+        env.GEMINI_VISION_MODEL?.trim() ||
+        env.GEMINI_MODEL?.trim() ||
+        DEFAULT_GEMINI_MODEL,
+    };
+  }
+  const { apiKey, model } = await resolveGrokConfig();
+  return { provider, url: XAI_CHAT_URL, apiKey, model };
+}
 
 export const SCORECARD_PROMPT = `You are reading a handwritten Oh Heck paper scorecard photo.
 Return ONLY a JSON object. No markdown, no commentary.
@@ -141,22 +197,23 @@ function messageText(content: unknown): string {
   return text;
 }
 
-export async function readScorecardWithGrok(args: {
+export async function readScorecard(args: {
   base64: string;
   mimeType: ImageMime;
-  apiKey: string;
-  model: string;
+  config?: VisionConfig;
   fetchImpl?: typeof fetch;
 }): Promise<string> {
+  const config = args.config ?? (await resolveVisionConfig());
   const fetchFn = args.fetchImpl ?? fetch;
-  const res = await fetchFn(XAI_CHAT_URL, {
+  const label = config.provider === 'gemini' ? 'Gemini' : 'Grok';
+  const res = await fetchFn(config.url, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${args.apiKey}`,
+      Authorization: `Bearer ${config.apiKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: args.model,
+      model: config.model,
       temperature: 0,
       messages: [
         {
@@ -180,31 +237,32 @@ export async function readScorecardWithGrok(args: {
   try {
     body = JSON.parse(text) as unknown;
   } catch {
-    throw new BadRequestException(
-      `Grok API returned non-JSON (${res.status})`,
-    );
+    throw new BadRequestException(`${label} returned non-JSON (${res.status})`);
   }
   if (!res.ok) {
-    const errMsg =
-      body &&
-      typeof body === 'object' &&
-      'error' in body &&
-      body.error &&
-      typeof body.error === 'object' &&
-      'message' in body.error &&
-      typeof (body.error as { message: unknown }).message === 'string'
-        ? (body.error as { message: string }).message
-        : `Grok API failed (${res.status})`;
-    throw new BadRequestException(errMsg);
+    throw new BadRequestException(
+      providerErrorMessage(body) ?? `${label} failed (${res.status})`,
+    );
   }
   const parsed = body as XaiResponse;
   const content = parsed.choices?.[0]?.message?.content;
   if (content == null) {
-    throw new BadRequestException('Grok API returned no message');
+    throw new BadRequestException(`${label} returned no message`);
   }
   return messageText(content);
 }
 
-export async function grokConfig(): Promise<GrokConfig> {
-  return resolveGrokConfig();
+/** Both providers report errors, but Gemini sometimes wraps them in an array. */
+export function providerErrorMessage(body: unknown): string | null {
+  const first = Array.isArray(body) ? body[0] : body;
+  if (!first || typeof first !== 'object' || !('error' in first)) {
+    return null;
+  }
+  const error = (first as { error: unknown }).error;
+  if (typeof error === 'string' && error.trim()) return error;
+  if (error && typeof error === 'object') {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return null;
 }
