@@ -135,7 +135,9 @@ export function UploadGamePage() {
         </div>
       </div>
 
-      {error && <div className={cn(banner, 'shrink-0')}>{error}</div>}
+      {error && !choiceOpen && (
+        <div className={cn(banner, 'shrink-0')}>{error}</div>
+      )}
       {reading && <div className={empty}>Reading…</div>}
 
       <input
@@ -168,6 +170,11 @@ export function UploadGamePage() {
             <h3 className={cn(pageTitle, 'm-0 text-mode')}>
               How do you want to add this game?
             </h3>
+            {error && (
+              <div className={cn(banner, 'shrink-0')} role="alert">
+                {error}
+              </div>
+            )}
             <button
               type="button"
               className={cn(modeCard, 'cursor-pointer')}

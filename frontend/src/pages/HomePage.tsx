@@ -80,7 +80,7 @@ export function HomePage() {
 
           {loading && <div className={empty}>Loading…</div>}
 
-          {!loading && inProgress.length === 0 && (
+          {!loading && !error && inProgress.length === 0 && (
             <div className={cn(card, empty)}>No games in progress.</div>
           )}
 

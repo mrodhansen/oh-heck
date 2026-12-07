@@ -25,7 +25,8 @@ const SCORE_EXAMPLES = [
   { bid: 3, took: 1, score: '−2', made: false, why: 'Two under' },
 ] as const;
 
-const ol = 'm-0 flex flex-col gap-2 pl-5';
+const ol = 'm-0 list-decimal space-y-2 pl-5';
+const ul = 'm-0 list-disc space-y-2 pl-5';
 const callout =
   'flex flex-col gap-2 rounded-r-card border-l-4 border-sand-300 bg-sand-100 px-3 py-2.5';
 
@@ -71,7 +72,7 @@ export function RulesPage() {
 
         <section className={cn(card, stackSm)}>
           <h3 className={sectionTitle}>What you need</h3>
-          <ul className={ol}>
+          <ul className={ul}>
             <li>2 to 7 players (best with 4–6)</li>
             <li>A standard 52-card deck</li>
             <li>About 45 minutes</li>
@@ -230,7 +231,7 @@ export function RulesPage() {
             Four players, 3 cards each. Hearts are trump. Dana dealt, so Alex
             (on Dana’s left) bids and leads first.
           </p>
-          <ul className={ol}>
+          <ul className={ul}>
             <li>Alex bids 1, Blair 0, Casey 1. Total so far: 2.</li>
             <li>Dana cannot bid 1 (that would make 3). Dana bids 0.</li>
             <li>

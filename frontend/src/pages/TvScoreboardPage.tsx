@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { api, GameDetail } from '../api';
 import { toUserMessage } from '../api/errors';
 import { tvBoardFingerprint } from '../cast/tvStatus';
+import { BlockedScreen } from '../components/BlockedScreen';
 import { Scoreboard } from '../components/Scoreboard';
 import { TvFit } from '../components/TvFit';
 import { getCachedGame } from '../offline/db';
@@ -12,8 +13,6 @@ import {
   banner,
   card,
   cn,
-  empty,
-  fillCenter,
   placeTone,
   score,
   scoreNeg,
@@ -132,10 +131,20 @@ export function TvScoreboardPage() {
   }, [game]);
 
   if (loading && !game) {
-    return <div className={cn(empty, fillCenter)}>Loading…</div>;
+    return <BlockedScreen title="Scoreboard" backTo="/" loading />;
   }
-  if (!game && error) return <div className={banner}>{error}</div>;
-  if (!game) return <div className={cn(empty, fillCenter)}>Game not found</div>;
+  if (!game && error) {
+    return <BlockedScreen title="Scoreboard" backTo="/" message={error} />;
+  }
+  if (!game) {
+    return (
+      <BlockedScreen
+        title="Scoreboard"
+        backTo="/"
+        message="Game not found"
+      />
+    );
+  }
 
   return (
     <div className={tvScreen}>

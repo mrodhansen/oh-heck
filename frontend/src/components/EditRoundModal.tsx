@@ -151,14 +151,15 @@ export function EditRoundModal({
           <button
             type="button"
             className={cn(
-              'self-center min-h-9 min-w-12 cursor-pointer rounded-btn border border-line-strong bg-surface-2 px-3 text-meta font-bold tracking-wide text-grey-600',
-              forceBurn && 'border-grey-800 bg-grey-800 text-sand-50',
+              'self-center min-h-tap cursor-pointer rounded-btn border px-3 text-meta font-bold tracking-wide',
+              forceBurn
+                ? 'border-grey-800 bg-grey-800 text-sand-50'
+                : 'border-line-strong bg-surface-2 text-grey-800',
             )}
             aria-pressed={forceBurn}
-            title="Force Burn"
             onClick={() => setForceBurn((v) => !v)}
           >
-            FB
+            Force burn
           </button>
         </div>
 

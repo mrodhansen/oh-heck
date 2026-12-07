@@ -13,6 +13,7 @@ import { NumberStepper } from '../components/NumberStepper';
 import { PlayingCard } from '../components/PlayingCard';
 import { Scoreboard } from '../components/Scoreboard';
 import { CastScoreboardButton } from '../components/CastScoreboardButton';
+import { BlockedScreen } from '../components/BlockedScreen';
 import { liveApi } from '../live/api';
 import { trumpLabel } from '../live/cards';
 import { clearLiveAuth, loadLiveAuth } from '../live/session';
@@ -29,7 +30,6 @@ import {
   card,
   cn,
   empty,
-  fillCenter,
   gameScreen,
   gameTabClass,
   gameTabs,
@@ -235,7 +235,9 @@ export function LiveSessionPage() {
     }
   }
 
-  if (loading) return <div className={cn(empty, fillCenter)}>Loading…</div>;
+  if (loading) {
+    return <BlockedScreen title="Live game" backTo="/play/live" loading />;
+  }
   if (!auth) {
     return (
       <div className={pageFit}>
@@ -248,16 +250,11 @@ export function LiveSessionPage() {
   }
   if (!view) {
     return (
-      <div className={pageFit}>
-        <div className={banner}>{error ?? 'Session not found'}</div>
-        <button
-          type="button"
-          className={btnClass({ kind: 'ghost' })}
-          onClick={() => nav('/')}
-        >
-          Home
-        </button>
-      </div>
+      <BlockedScreen
+        title="Live game"
+        backTo="/play/live"
+        message={error ?? 'Session not found'}
+      />
     );
   }
 
@@ -282,10 +279,14 @@ export function LiveSessionPage() {
   return (
     <div className={gameScreen}>
       <header className={gameTopbar}>
-        <div
-          className={iconBtnSpacer}
-          aria-hidden
-        />
+        <button
+          type="button"
+          className={iconBtn}
+          onClick={() => nav('/play/live')}
+          aria-label="Back"
+        >
+          ←
+        </button>
         {isFinished ? (
           <div className="border-b border-line py-2 text-center font-display text-md font-650 text-grey-900">
             Board
@@ -439,7 +440,7 @@ function LobbyView({
 
       {error && <div className={cn(banner, 'shrink-0')}>{error}</div>}
 
-      <div className={lobbyTable}>
+      <div className={cn(lobbyTable, 'overflow-y-auto')}>
         <div className={lobbySides}>
           <div className={lobbyCol}>
             {padSeats(left, 3).map((p, i) => (
@@ -636,7 +637,7 @@ function LivePlayTable({
                   onChange={setBid}
                 />
                 {view.forbiddenLastBid !== null && (
-                  <label className="self-center min-h-9 min-w-12 cursor-pointer rounded-btn border border-line-strong bg-surface-2 px-3 text-btn-sm font-bold tracking-wide text-grey-600">
+                  <label className="inline-flex items-center gap-2 self-center min-h-tap min-w-12 cursor-pointer rounded-btn border border-line-strong bg-surface-2 px-3 text-btn-sm font-bold tracking-wide text-grey-600">
                     <input
                       type="checkbox"
                       checked={forceBurn}

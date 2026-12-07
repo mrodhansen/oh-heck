@@ -6,7 +6,7 @@ export type BtnKind = 'default' | 'primary' | 'ghost' | 'dark' | 'danger';
 export type BtnSize = 'md' | 'sm';
 
 const btnBase =
-  'inline-flex items-center justify-center min-h-tap px-3.5 rounded-btn border cursor-pointer font-medium text-btn shrink-0 active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0';
+  'inline-flex items-center justify-center min-h-tap px-3.5 rounded-btn border cursor-pointer font-medium text-btn shrink-0 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60 disabled:cursor-not-allowed disabled:active:translate-y-0';
 
 const btnKind: Record<BtnKind, string> = {
   default: 'border-line-strong bg-surface text-grey-800',
@@ -60,7 +60,7 @@ export const actionStack = 'mt-auto flex min-w-0 shrink-0 flex-col gap-2';
 export const field =
   'flex min-w-0 flex-col gap-1 text-label font-medium text-grey-600';
 export const inputClass =
-  'h-tap w-full max-w-full rounded-btn border border-line-strong bg-surface px-3 text-ink focus:border-grey-600 focus:outline-none focus:shadow-focus';
+  'h-tap w-full max-w-full rounded-btn border border-line-strong bg-surface px-3 text-ink focus:border-grey-600';
 export const textLink =
   'm-0 inline cursor-pointer border-0 bg-transparent p-0 font-semibold text-grey-800 underline underline-offset-2';
 
@@ -72,7 +72,7 @@ export const listItemTitle =
   'm-0 mb-0.5 text-btn font-semibold text-grey-900';
 export const listItemMeta = 'm-0 text-meta leading-snug text-muted';
 export const listItemStatus = 'mt-1 mb-0 text-label text-grey-600';
-export const listItemChevron = 'shrink-0 text-xl leading-snug text-sand-300';
+export const listItemChevron = 'shrink-0 text-xl leading-snug text-muted';
 
 const bannerBase =
   'min-w-0 rounded-btn border px-3 py-2.5 text-lede';
@@ -92,7 +92,7 @@ export const modeCardTitle =
 export const modeCardMeta = 'text-meta font-normal text-muted';
 
 export const iconBtn =
-  'inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-btn border border-line bg-surface text-lg leading-none text-grey-800';
+  'inline-flex size-tap shrink-0 cursor-pointer items-center justify-center rounded-btn border border-line bg-surface text-lg leading-none text-grey-800';
 export const iconBtnSpacer =
   'invisible pointer-events-none h-10 w-10 shrink-0';
 
@@ -103,13 +103,13 @@ export const topbar =
 export const brand =
   'mr-2 flex min-w-0 items-center gap-1.5 phone-land:pl-0.5';
 export const brandTitle =
-  'm-0 font-display text-page font-semibold leading-tight tracking-tight text-grey-900 phone-land:text-lg';
+  'm-0 font-display text-page font-semibold leading-tight tracking-tight whitespace-nowrap text-grey-900 phone-land:text-lg';
 export const navLinks =
-  'flex shrink-0 items-center gap-0.5 phone-land:gap-0 phone-land:pr-0.5';
+  'flex min-w-0 items-center gap-0.5 phone-land:gap-0 phone-land:pr-0.5';
 
 export function navLinkClass(active: boolean): string {
   return cn(
-    'border-b-2 px-2 py-1.5 text-lede',
+    'inline-flex min-h-tap items-center border-b-2 px-2 py-1.5 text-lede',
     active
       ? 'border-grey-800 font-semibold text-grey-900'
       : 'border-transparent text-grey-600',
@@ -118,7 +118,7 @@ export function navLinkClass(active: boolean): string {
 
 export function rulesHelpClass(active: boolean): string {
   return cn(
-    'inline-flex size-5 shrink-0 items-center justify-center rounded-full border text-kicker font-bold leading-none no-underline',
+    'inline-flex size-6 shrink-0 items-center justify-center rounded-full border text-kicker font-bold leading-none no-underline',
     active
       ? 'border-grey-800 bg-sand-100 text-grey-900'
       : 'border-line text-grey-600 hover:border-grey-800 hover:bg-sand-100 hover:text-grey-900',
@@ -161,13 +161,13 @@ export const liveTurnHint = 'm-0 shrink-0 text-center';
 export const liveBidBackdrop =
   'absolute inset-0 z-20 flex items-center justify-center rounded-card bg-ink/30 p-3';
 export const liveBidSheet =
-  'flex w-full max-w-bid max-h-full animate-live-bid flex-col items-stretch gap-3 overflow-auto border border-line-strong px-3.5 pt-3.5 pb-4 shadow-bid';
+  'flex w-full max-w-bid max-h-full animate-live-bid motion-reduce:animate-none flex-col items-stretch gap-3 overflow-auto border border-line-strong px-3.5 pt-3.5 pb-4 shadow-bid';
 export const liveBidSheetTop =
   'flex items-center justify-between gap-2';
 export const liveBidSheetTitle = 'text-base font-650 text-grey-900';
 export const liveBidRange = 'font-medium tabular-nums text-muted';
 export const liveBidReopen =
-  'absolute bottom-3 left-1/2 z-21 w-auto min-w-44 -translate-x-1/2 animate-live-bid shadow-bid';
+  'absolute bottom-3 left-1/2 z-21 w-auto min-w-44 -translate-x-1/2 animate-live-bid motion-reduce:animate-none shadow-bid';
 
 export const boardMid =
   'flex min-w-0 flex-col items-center justify-center gap-2 p-1 text-center';
@@ -226,15 +226,16 @@ export function gameTabClass(active: boolean): string {
 }
 
 export const phaseHeader =
-  'mt-2 min-w-0 shrink-0 px-2 pb-3 pt-5 text-center short:pb-1.5 phone-land:mt-0 phone-land:px-1 phone-land:py-0.5';
+  'mt-2 min-w-0 shrink-0 px-2 pb-3 pt-5 text-center short:pb-1.5 phone-land:mt-0 phone-land:flex phone-land:flex-wrap phone-land:items-baseline phone-land:justify-center phone-land:gap-x-2 phone-land:px-1 phone-land:py-0.5';
 export const phaseTitle =
   'm-0 font-display text-phase font-650 tracking-tight text-grey-900 short:text-phase-sm phone-land:text-lg';
 export const phaseSub =
   'mt-2 mb-0 text-md font-semibold tabular-nums text-grey-700 phone-land:mt-0.5 phone-land:text-label';
 export const phaseDot = 'mx-1 font-medium text-sand-300';
-export const phaseDealer = 'mt-1.5 mb-0 text-btn font-semibold text-grey-800';
+export const phaseDealer =
+  'mt-1.5 mb-0 text-btn font-semibold text-grey-800 phone-land:mt-0';
 export const phaseTotal =
-  'mt-1.5 mb-4 text-lede tabular-nums text-grey-700 phone-land:my-0.5 phone-land:text-kicker';
+  'mt-1.5 mb-4 text-lede tabular-nums text-grey-700 phone-land:mt-0 phone-land:my-0.5 phone-land:text-kicker';
 
 export const playLayout =
   'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden gap-2';

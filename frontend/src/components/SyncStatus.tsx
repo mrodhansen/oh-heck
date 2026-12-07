@@ -42,11 +42,12 @@ export function SyncStatus() {
   const waking = apiStatus === 'waking' || apiStatus === 'unknown';
   if (online && !waking && pending === 0 && !error) return null;
 
-  const tone = !online
-    ? 'border-sync-offline-border bg-sync-offline text-sync-offline-fg'
-    : waking
+  const tone =
+    !online || waking
       ? 'border-sync-waking-border bg-sync-waking text-sync-waking-fg'
-      : 'border-sync-online-border bg-sync-online text-sync-online-fg';
+      : error
+        ? 'border-sync-offline-border bg-sync-offline text-sync-offline-fg'
+        : 'border-sync-online-border bg-sync-online text-sync-online-fg';
   const label = !online
     ? pending > 0
       ? `Offline · ${pending} pending`
