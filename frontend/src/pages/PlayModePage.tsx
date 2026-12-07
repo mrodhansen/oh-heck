@@ -15,7 +15,14 @@ export function PlayModePage() {
             <span className={modeCardTitle}>Play Online</span>
             <span className={modeCardMeta}>Play Oh Heck online</span>
           </Link>
-        ) : null}
+        ) : (
+          <div className={cn(modeCard, 'opacity-60')} aria-disabled="true">
+            <span className={modeCardTitle}>Play Online</span>
+            <span className={modeCardMeta}>
+              {online ? 'Waiting for the server…' : 'Unavailable while offline'}
+            </span>
+          </div>
+        )}
         <Link className={modeCard} to="/play/score">
           <span className={modeCardTitle}>Score Game</span>
           <span className={modeCardMeta}>

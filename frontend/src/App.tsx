@@ -14,6 +14,7 @@ import { TournamentPage } from './pages/TournamentPage';
 import { LiveHubPage } from './pages/LiveHubPage';
 import { LiveSessionPage } from './pages/LiveSessionPage';
 import { TvScoreboardPage } from './pages/TvScoreboardPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { SyncStatus } from './components/SyncStatus';
 import { useAuth } from './useAuth';
 import {
@@ -64,13 +65,25 @@ export function App() {
             </NavLink>
           </div>
           <nav className={navLinks}>
-            <NavLink to="/" end className={({ isActive }) => navLinkClass(isActive)}>
+            <NavLink
+              to="/"
+              end
+              className={({ isActive }) => cn(navLinkClass(isActive), 'shrink-0')}
+            >
               Play
             </NavLink>
-            <NavLink to="/stats" className={({ isActive }) => navLinkClass(isActive)}>
+            <NavLink
+              to="/stats"
+              className={({ isActive }) => cn(navLinkClass(isActive), 'shrink-0')}
+            >
               Stats
             </NavLink>
-            <NavLink to="/account" className={({ isActive }) => navLinkClass(isActive)}>
+            <NavLink
+              to="/account"
+              className={({ isActive }) =>
+                cn(navLinkClass(isActive), 'max-w-24 truncate')
+              }
+            >
               {user ? user.firstName : 'Account'}
             </NavLink>
           </nav>
@@ -94,6 +107,7 @@ export function App() {
           <Route path="/account" element={<AccountPage />} />
           <Route path="/account/claimable" element={<ClaimableGamesPage />} />
           <Route path="/rules" element={<RulesPage />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </main>
     </div>

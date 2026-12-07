@@ -30,9 +30,6 @@ export function SuperScorerTrump({ saving, onSave }: Props) {
   return (
     <div className={playMiddle}>
       <div className="flex min-h-0 flex-col gap-2.5 overflow-auto px-0.5 pb-2">
-        <p className="mt-1 mb-0 text-center font-display text-2xl font-650">
-          Choose trump
-        </p>
         <CardPicker
           selectedSuit={suit}
           selectedRank={rank}

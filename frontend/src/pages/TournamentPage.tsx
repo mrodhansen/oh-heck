@@ -7,6 +7,7 @@ import {
   TournamentTable,
 } from '../api';
 import { toUserMessage } from '../api/errors';
+import { BlockedScreen } from '../components/BlockedScreen';
 import { SuperScorerToggle } from '../components/SuperScorerToggle';
 import { onSyncChange } from '../offline/sync';
 import { useSocketRoom } from '../useSocketRoom';
@@ -16,8 +17,6 @@ import {
   btnClass,
   card,
   cn,
-  empty,
-  fillCenter,
   hint,
   lede,
   list,
@@ -35,6 +34,8 @@ import {
   stackSm,
 } from '../ui';
 
+type BusyAction = 'add' | 'remove' | 'seat' | 'start';
+
 export function TournamentPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -42,7 +43,8 @@ export function TournamentPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [nameInput, setNameInput] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<BusyAction | null>(null);
+  const busy = busyAction !== null;
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [superScorer, setSuperScorer] = useState(false);
 
@@ -88,7 +90,7 @@ export function TournamentPage() {
     const name = nameInput.trim();
     if (!name) return;
     setError(null);
-    setBusy(true);
+    setBusyAction('add');
     try {
       const next = await api.addTournamentPlayer(id, name);
       setT(next);
@@ -96,40 +98,40 @@ export function TournamentPage() {
     } catch (err) {
       setError(toUserMessage(err, 'Failed to add'));
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
   async function removePlayer(playerId: string) {
     if (!id) return;
     setError(null);
-    setBusy(true);
+    setBusyAction('remove');
     try {
       setT(await api.removeTournamentPlayer(id, playerId));
     } catch (err) {
       setError(toUserMessage(err, 'Failed to remove'));
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
   async function seatTables() {
     if (!id) return;
     setError(null);
-    setBusy(true);
+    setBusyAction('seat');
     try {
       setT(await api.seatTournament(id));
     } catch (err) {
       setError(toUserMessage(err, 'Failed to seat'));
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
   async function startGame(tableId: string) {
     if (!id) return;
     setError(null);
-    setBusy(true);
+    setBusyAction('start');
     try {
       const res = await api.startTournamentTable(id, tableId, {
         superScorer,
@@ -138,19 +140,37 @@ export function TournamentPage() {
       navigate(`/games/${res.game.id}`);
     } catch (err) {
       setError(toUserMessage(err, 'Failed to start'));
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
-  if (loading) return <div className={cn(empty, fillCenter)}>Loading…</div>;
-  if (!t && error) return <div className={banner}>{error}</div>;
-  if (!t) return <div className={cn(empty, fillCenter)}>Not found</div>;
+  if (loading) {
+    return <BlockedScreen title="Tournament" backTo="/play/tournaments" loading />;
+  }
+  if (!t && error) {
+    return (
+      <BlockedScreen
+        title="Tournament"
+        backTo="/play/tournaments"
+        message={error}
+      />
+    );
+  }
+  if (!t) {
+    return (
+      <BlockedScreen
+        title="Tournament"
+        backTo="/play/tournaments"
+        message="Tournament not found"
+      />
+    );
+  }
 
   if (selectedTable) {
     return (
       <TableDetail
         table={selectedTable}
-        busy={busy}
+        busyAction={busyAction}
         error={error}
         onBack={() => setSelectedTableId(null)}
         superScorer={superScorer}
@@ -207,7 +227,7 @@ export function TournamentPage() {
               </p>
             )}
 
-            <div className={list}>
+            <div className={cn(list, 'shrink-0')}>
               {t.players.map((p) => (
                 <div key={p.id} className={cn(listItem, 'cursor-default')}>
                   <p className={cn(listItemTitle, 'truncate')}>{p.name}</p>
@@ -231,7 +251,7 @@ export function TournamentPage() {
                 disabled={busy}
                 onClick={() => void seatTables()}
               >
-                {busy ? 'Seating…' : 'Fill tables'}
+                {busyAction === 'seat' ? 'Seating…' : 'Fill tables'}
               </button>
             )}
           </>
@@ -240,7 +260,7 @@ export function TournamentPage() {
         {t.status === 'COMPLETED' && t.finalStandings && (
           <section className={stackSm}>
             <h3 className={sectionTitle}>Placements</h3>
-            <div className={list}>
+            <div className={cn(list, 'shrink-0')}>
               {t.finalStandings.map((row) => (
                 <div
                   key={row.tournamentPlayerId}
@@ -352,7 +372,7 @@ export function TournamentPage() {
 
 function TableDetail({
   table,
-  busy,
+  busyAction,
   error,
   superScorer,
   onToggleSuperScorer,
@@ -361,7 +381,7 @@ function TableDetail({
   onOpenGame,
 }: {
   table: TournamentTable;
-  busy: boolean;
+  busyAction: BusyAction | null;
   error: string | null;
   superScorer: boolean;
   onToggleSuperScorer: () => void;
@@ -462,10 +482,10 @@ function TableDetail({
           <button
             type="button"
             className={btnClass({ kind: 'primary', block: true })}
-            disabled={busy}
+            disabled={busyAction !== null}
             onClick={onStart}
           >
-            {busy ? 'Starting…' : 'Start game'}
+            {busyAction === 'start' ? 'Starting…' : 'Start game'}
           </button>
         )}
       </div>

@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom';
 import {
-  actionBar,
   btnClass,
   modeCard,
   modeCardMeta,
@@ -8,6 +7,7 @@ import {
   pageFit,
   pageFitBody,
   pageFitHeader,
+  pageHeader,
   pageTitle,
   stack,
 } from '../ui';
@@ -17,7 +17,12 @@ export function ScoreModePage() {
   return (
     <div className={pageFit}>
       <div className={pageFitHeader}>
-        <h2 className={pageTitle}>Score Game</h2>
+        <div className={pageHeader}>
+          <h2 className={pageTitle}>Score Game</h2>
+          <Link to="/" className={btnClass({ kind: 'ghost', size: 'sm' })}>
+            Back
+          </Link>
+        </div>
       </div>
       <div className={cn(pageFitBody, stack, 'pt-4')}>
         <Link className={modeCard} to="/play/single">
@@ -39,11 +44,6 @@ export function ScoreModePage() {
         <Link className={modeCard} to="/play/upload">
           <span className={modeCardTitle}>Upload game</span>
           <span className={modeCardMeta}>Import a file or scorecard photo</span>
-        </Link>
-      </div>
-      <div className={actionBar}>
-        <Link to="/" className={btnClass({ kind: 'primary', block: true })}>
-          Back
         </Link>
       </div>
     </div>

@@ -23,6 +23,8 @@ import {
   muted,
   pageFit,
   pageFitBody,
+  pageFitHeader,
+  pageHeader,
   pageTitle,
   row,
   sectionTitle,
@@ -34,6 +36,7 @@ import {
 } from '../ui';
 
 const CLAIM_PREVIEW = 3;
+const STATS_ERROR_FALLBACK = 'Could not load your stats';
 
 type Mode = 'signin' | 'register';
 
@@ -50,6 +53,7 @@ export function AccountPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [stats, setStats] = useState<StatsPlayer | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
   const [myRank, setMyRank] = useState<{ place: number; rating: number } | null>(
     null,
   );
@@ -62,6 +66,7 @@ export function AccountPage() {
   useEffect(() => {
     if (!user) {
       setStats(null);
+      setStatsError(null);
       setMyRank(null);
       setClaimable([]);
       setClaimableError(null);
@@ -75,10 +80,12 @@ export function AccountPage() {
       .then((s) => {
         if (!alive) return;
         setStats(s.stats);
+        setStatsError(null);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!alive) return;
         setStats(null);
+        setStatsError(toUserMessage(err, STATS_ERROR_FALLBACK));
       });
     api
       .getStats()
@@ -244,6 +251,7 @@ export function AccountPage() {
                 <label className={field}>
                   First name
                   <input
+                    type="text"
                     value={firstName}
                     onChange={(e) => setFirstName(e.target.value)}
                     maxLength={50}
@@ -254,6 +262,7 @@ export function AccountPage() {
                 <label className={field}>
                   Last name
                   <input
+                    type="text"
                     value={lastName}
                     onChange={(e) => setLastName(e.target.value)}
                     maxLength={50}
@@ -276,10 +285,14 @@ export function AccountPage() {
             <label className={field}>
               {mode === 'register' ? 'Username' : 'Username or email'}
               <input
+                type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 maxLength={mode === 'register' ? 32 : 254}
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 required
               />
             </label>
@@ -344,7 +357,7 @@ export function AccountPage() {
           </form>
           <button
             type="button"
-            className={btnClass({ kind: 'danger' })}
+            className={btnClass()}
             disabled={busy}
             onClick={() => void onClearGameCache()}
           >
@@ -357,6 +370,11 @@ export function AccountPage() {
 
   return (
     <div className={pageFit}>
+      <div className={pageFitHeader}>
+        <div className={pageHeader}>
+          <h2 className={pageTitle}>Account</h2>
+        </div>
+      </div>
       <div className={cn(pageFitBody, stack)}>
         {error && <div className={banner}>{error}</div>}
         {message && <div className={bannerOk}>{message}</div>}
@@ -388,11 +406,15 @@ export function AccountPage() {
 
         <section className={cn(card, stack)}>
           <h3 className={sectionTitle}>Your stats</h3>
-          {!stats ? (
+          {statsError && (
+            <div className={cn(banner, 'shrink-0')}>{statsError}</div>
+          )}
+          {!stats && !statsError ? (
             <p className={cn(muted, 'm-0')}>
               No claimed games yet. Open a game from Stats and tap Claim game.
             </p>
-          ) : (
+          ) : null}
+          {stats ? (
             <div className={statsGrid}>
               <Metric label="Games" value={stats.gamesCompleted} />
               <Metric label="Wins" value={stats.wins} />
@@ -408,7 +430,7 @@ export function AccountPage() {
               />
               <Metric label="Podiums" value={stats.podium} />
             </div>
-          )}
+          ) : null}
           <Link to="/stats" className={btnClass({ kind: 'ghost', size: 'sm' })}>
             Full stats
           </Link>

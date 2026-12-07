@@ -15,6 +15,7 @@
     "prisma:migrate:dev": "prisma migrate dev",
     "prisma:push:sqlite": "bash scripts/prisma-sqlite.sh push",
     "db:seed": "node scripts/seed.mjs",
+    "db:seed-live": "node scripts/seed-live.mjs",
     "db:neon-to-sqlite": "node scripts/neon-to-sqlite.mjs",
     "postinstall": "prisma generate",
     "test": "vitest run",

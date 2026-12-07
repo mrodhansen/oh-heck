@@ -53,10 +53,9 @@ import { asNotes, hasNotes } from './notes';
 import { extractJsonObject, parseUnknownImport } from './import-draft';
 import {
   assertImageSize,
-  grokConfig,
-  readScorecardWithGrok,
+  readScorecard,
   splitImagePayload,
-} from './grok-vision';
+} from './vision';
 import {
   ApiErrorCode,
   conflict,
@@ -310,12 +309,9 @@ export class GamesService {
     const split = splitImagePayload(dto.imageBase64);
     const mimeType = dto.mimeType ?? split.mimeType;
     assertImageSize(split.base64);
-    const { apiKey, model } = await grokConfig();
-    const text = await readScorecardWithGrok({
+    const text = await readScorecard({
       base64: split.base64,
       mimeType,
-      apiKey,
-      model,
     });
     const draft = parseUnknownImport(extractJsonObject(text), {
       requireComplete: false,

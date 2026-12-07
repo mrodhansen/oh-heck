@@ -11,6 +11,7 @@ import { GameNotes } from '../components/GameNotes';
 import { SuperScorerPlay } from '../components/SuperScorerPlay';
 import { SuperScorerTrump } from '../components/SuperScorerTrump';
 import { BidReadyScreen } from '../components/BidReadyScreen';
+import { BlockedScreen } from '../components/BlockedScreen';
 import { suitGlyph } from '../live/cards';
 import { hasTrumpCard } from '../offline/superPlay';
 import { forbiddenLastBid as computeForbiddenLast } from '../offline/rules';
@@ -38,7 +39,6 @@ import {
   card,
   cn,
   empty,
-  fillCenter,
   gameScreen,
   gameTabClass,
   gameTabs,
@@ -229,9 +229,23 @@ export function GamePage() {
     return current.entries.reduce((sum, e) => sum + (e.bid ?? 0), 0);
   }, [current]);
 
-  if (loading) return <div className={cn(empty, fillCenter)}>Loading…</div>;
-  if (!game && error) return <div className={banner}>{error}</div>;
-  if (!game) return <div className={cn(empty, fillCenter)}>Game not found</div>;
+  if (loading) {
+    return <BlockedScreen title="Game" backTo="/play/single" loading />;
+  }
+  if (!game && error) {
+    return (
+      <BlockedScreen title="Game" backTo="/play/single" message={error} />
+    );
+  }
+  if (!game) {
+    return (
+      <BlockedScreen
+        title="Game"
+        backTo="/play/single"
+        message="Game not found"
+      />
+    );
+  }
 
   const phase = game.phase;
   const isFinished = phase === 'completed' || game.status === 'COMPLETED';
@@ -481,7 +495,7 @@ export function GamePage() {
         />
       </header>
 
-      {error && (isFinished || tab !== 'play') && (
+      {error && (
         <div className={cn(banner, 'shrink-0')}>{error}</div>
       )}
       {claimMessage && (
@@ -493,7 +507,7 @@ export function GamePage() {
           <div
             className={cn(
               card,
-              'mb-3 flex items-center gap-2',
+              'mb-3 flex shrink-0 items-center gap-2',
               !(isFinished && canClaim) && 'justify-end',
             )}
           >
@@ -748,14 +762,15 @@ export function GamePage() {
                               <button
                                 type="button"
                                 className={cn(
-                                  'self-center min-h-9 min-w-12 cursor-pointer rounded-btn border border-line-strong bg-surface-2 px-3 text-meta font-bold tracking-wide text-grey-600',
-                                  forceBurn && 'border-grey-800 bg-grey-800 text-sand-50',
+                                  'self-center min-h-tap cursor-pointer rounded-btn border px-3 text-meta font-bold tracking-wide',
+                                  forceBurn
+                                    ? 'border-grey-800 bg-grey-800 text-sand-50'
+                                    : 'border-line-strong bg-surface-2 text-grey-800',
                                 )}
                                 aria-pressed={forceBurn}
-                                title="Force Burn"
                                 onClick={() => setForceBurn((v) => !v)}
                               >
-                                FB
+                                Force burn
                               </button>
                             )}
                           </div>

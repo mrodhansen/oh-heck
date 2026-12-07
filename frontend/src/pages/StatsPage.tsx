@@ -61,6 +61,11 @@ const tableSecondary = 'text-kicker text-muted';
 
 type Tab = 'overview' | 'games' | 'players';
 
+type StatsLoad =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'ready'; stats: StatsResponse };
+
 function tabFromState(state: unknown): Tab | undefined {
   if (!state || typeof state !== 'object' || !('tab' in state)) return undefined;
   const tab = state.tab;
@@ -69,9 +74,8 @@ function tabFromState(state: unknown): Tab | undefined {
 
 export function StatsPage() {
   const location = useLocation();
-  const [stats, setStats] = useState<StatsResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<StatsLoad>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
   const [tab, setTab] = useState<Tab>(() => {
     const from = tabFromState(location.state);
     return from === 'games' || from === 'players' ? from : 'overview';
@@ -86,30 +90,55 @@ export function StatsPage() {
     api
       .getStats()
       .then((s) => {
-        if (alive) {
-          setStats(s);
-          setError(null);
-        }
+        if (alive) setData({ status: 'ready', stats: s });
       })
       .catch((e: unknown) => {
         if (alive) {
-          setStats(null);
-          setError(toUserMessage(e, 'Could not load stats'));
+          setData({
+            status: 'error',
+            message: toUserMessage(e, 'Could not load stats'),
+          });
         }
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [attempt]);
 
-  if (loading) return <div className={cn(empty, fillCenter)}>Loading stats…</div>;
-  if (error) return <div className={banner}>{error}</div>;
-  if (!stats) return <div className={empty}>Stats unavailable.</div>;
+  if (data.status !== 'ready') {
+    return (
+      <div className={pageFit}>
+        <div className={pageFitHeader}>
+          <div className={pageHeader}>
+            <h2 className={pageTitle}>Stats</h2>
+          </div>
+        </div>
+        <div className={pageFitBody}>
+          {data.status === 'loading' ? (
+            <div className={cn(empty, fillCenter)} role="status">
+              Loading stats…
+            </div>
+          ) : (
+            <div className={cn(banner, 'flex items-center justify-between gap-3')}>
+              <span role="alert">{data.message}</span>
+              <button
+                type="button"
+                className={btnClass({ kind: 'ghost', size: 'sm' })}
+                onClick={() => {
+                  setData({ status: 'loading' });
+                  setAttempt((n) => n + 1);
+                }}
+              >
+                Try again
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
-  const view = statsView(stats, showAllPlayers);
+  const view = statsView(data.stats, showAllPlayers);
   const player =
     selectedPlayer != null
       ? view.players.find((p) => playerKey(p) === selectedPlayer) ?? null
@@ -238,7 +267,7 @@ function OverviewPanel({
               : 'Claim a completed game to unlock leaders.'}
           </p>
         ) : (
-          <div className="flex flex-col">
+          <div className="flex max-w-xl flex-col">
             <LeaderRow label="Most wins" leader={leaders.mostWins} />
             <LeaderRow label="Highest avg score" leader={leaders.highestAvg} />
             <LeaderRow label="Best single game" leader={leaders.bestSingleGame} />
@@ -367,7 +396,10 @@ function GamesPanel({ games }: { games: StatsGame[] }) {
                       </Link>
                     </td>
                     <td className={dataTd}>{g.playerCount}</td>
-                    <td className={dataTd}>
+                    <td
+                      className={cn(dataTd, 'max-w-36 min-w-0 truncate')}
+                      title={g.winner ?? undefined}
+                    >
                       {g.winner ? (
                         <>
                           {g.winner}
