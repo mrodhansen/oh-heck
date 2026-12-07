@@ -6,10 +6,66 @@ type Props = {
   children: ReactNode;
 };
 
-type Fit = {
+export type Fit = {
   scale: number;
   widthPx: number | null;
 };
+
+export type MeasurableTvElement = {
+  classList: {
+    contains(token: string): boolean;
+    add(token: string): void;
+    remove(token: string): void;
+  };
+  style: {
+    width: string;
+  };
+  scrollWidth: number;
+  offsetWidth: number;
+  scrollHeight: number;
+  offsetHeight: number;
+};
+
+export function measureTvNaturalSize(inner: MeasurableTvElement): {
+  naturalW: number;
+  naturalH: number;
+} {
+  const wasWide = inner.classList.contains('is-wide');
+  const prevWidth = inner.style.width;
+  if (wasWide) inner.classList.remove('is-wide');
+  inner.style.width = 'max-content';
+  const naturalW = Math.max(inner.scrollWidth, inner.offsetWidth);
+  const naturalH = Math.max(inner.scrollHeight, inner.offsetHeight);
+  if (wasWide) inner.classList.add('is-wide');
+  inner.style.width = prevWidth;
+  return { naturalW, naturalH };
+}
+
+export function computeTvFit(
+  naturalW: number,
+  naturalH: number,
+  availW: number,
+  availH: number,
+): Fit | null {
+  if (availW <= 0 || availH <= 0 || naturalW <= 0 || naturalH <= 0) {
+    return null;
+  }
+  const scaleH = availH / naturalH;
+  return naturalW * scaleH <= availW + 1
+    ? { scale: scaleH, widthPx: availW / scaleH }
+    : { scale: availW / naturalW, widthPx: null };
+}
+
+export function sameTvFit(prev: Fit | null, next: Fit): boolean {
+  if (!prev) return false;
+  if (Math.abs(prev.scale - next.scale) >= 0.002) return false;
+  if (prev.widthPx == null && next.widthPx == null) return true;
+  return (
+    prev.widthPx != null &&
+    next.widthPx != null &&
+    Math.abs(prev.widthPx - next.widthPx) < 1
+  );
+}
 
 export function TvFit({ layoutKey, children }: Props) {
   const outerRef = useRef<HTMLDivElement>(null);
@@ -21,35 +77,17 @@ export function TvFit({ layoutKey, children }: Props) {
     const inner = innerRef.current;
     if (!outer || !inner) return;
 
-    inner.style.width = 'max-content';
-    const naturalW = Math.max(inner.scrollWidth, inner.offsetWidth);
-    const naturalH = Math.max(inner.scrollHeight, inner.offsetHeight);
-    inner.style.width = '';
+    const { naturalW, naturalH } = measureTvNaturalSize(inner);
 
     const apply = () => {
-      const availW = outer.clientWidth;
-      const availH = outer.clientHeight;
-      if (availW <= 0 || availH <= 0 || naturalW <= 0 || naturalH <= 0) {
-        return;
-      }
-      const scaleH = availH / naturalH;
-      const next: Fit =
-        naturalW * scaleH <= availW + 1
-          ? { scale: scaleH, widthPx: availW / scaleH }
-          : { scale: availW / naturalW, widthPx: null };
-      setFit((prev) => {
-        if (
-          prev &&
-          Math.abs(prev.scale - next.scale) < 0.002 &&
-          ((prev.widthPx == null && next.widthPx == null) ||
-            (prev.widthPx != null &&
-              next.widthPx != null &&
-              Math.abs(prev.widthPx - next.widthPx) < 1))
-        ) {
-          return prev;
-        }
-        return next;
-      });
+      const next = computeTvFit(
+        naturalW,
+        naturalH,
+        outer.clientWidth,
+        outer.clientHeight,
+      );
+      if (!next) return;
+      setFit((prev) => (sameTvFit(prev, next) ? prev : next));
     };
 
     apply();
