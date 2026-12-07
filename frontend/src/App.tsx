@@ -16,6 +16,7 @@ import { LiveHubPage } from './pages/LiveHubPage';
 import { LiveSessionPage } from './pages/LiveSessionPage';
 import { TvScoreboardPage } from './pages/TvScoreboardPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { SyncStatus } from './components/SyncStatus';
 import { useAuth } from './useAuth';
 import {
@@ -52,6 +53,7 @@ export function App() {
         inTv && 'app-shell-tv',
       )}
     >
+      {!inTv && <AppUpdateBanner />}
       {!hideChrome && (
         <header className={topbar}>
           <div className={brand}>

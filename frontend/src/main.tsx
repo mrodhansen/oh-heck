@@ -5,6 +5,7 @@ import { App } from './App';
 import { AuthProvider } from './useAuth';
 import { startApiStatusWatcher } from './api/health';
 import { startSyncListeners } from './offline/sync';
+import { startPwaUpdateWatcher } from './pwa/update';
 import { getCastAppId } from './cast/snapshot';
 import { initCast } from './cast/sender';
 import './styles.css';
@@ -14,6 +15,7 @@ const basename = baseraw.endsWith('/') ? baseraw.slice(0, -1) : baseraw;
 
 startApiStatusWatcher();
 startSyncListeners();
+startPwaUpdateWatcher();
 void initCast(getCastAppId()).catch(() => undefined);
 
 createRoot(document.getElementById('root')!).render(

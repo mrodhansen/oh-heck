@@ -6,6 +6,8 @@ import { playersForRange, rankBestPlayers } from './bestPlayers';
 import { toUserMessage } from '../api/errors';
 import { ClaimableGameCard } from '../components/ClaimableGameCard';
 import { useAuth } from '../useAuth';
+import { usePwaUpdate } from '../usePwaUpdate';
+import { applyAppUpdate, checkForAppUpdate } from '../pwa/update';
 import { clearLocalGameCache } from '../offline/sync';
 import {
   banner,
@@ -42,6 +44,8 @@ type Mode = 'signin' | 'register';
 
 export function AccountPage() {
   const { user, loading, setUser, refresh } = useAuth();
+  const pwaUpdate = usePwaUpdate();
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [mode, setMode] = useState<Mode>('signin');
   const [username, setUsername] = useState('');
   const [firstName, setFirstName] = useState('');
@@ -177,6 +181,30 @@ export function AccountPage() {
       setError(toUserMessage(err, 'Could not clear game cache'));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function onCheckAppUpdate() {
+    setError(null);
+    setMessage(null);
+    if (pwaUpdate.status === 'available') {
+      applyAppUpdate();
+      return;
+    }
+    setCheckingUpdate(true);
+    try {
+      const result = await checkForAppUpdate({ force: true });
+      if (result.ok) {
+        setMessage(
+          result.status === 'available'
+            ? 'Update available — tap Update at the top to install.'
+            : 'You are on the latest version.',
+        );
+      } else {
+        setError(result.message);
+      }
+    } finally {
+      setCheckingUpdate(false);
     }
   }
 
@@ -357,6 +385,24 @@ export function AccountPage() {
           </form>
           <button
             type="button"
+            className={btnClass(
+              pwaUpdate.status === 'available'
+                ? { kind: 'primary' }
+                : undefined,
+            )}
+            disabled={busy || checkingUpdate || pwaUpdate.status === 'updating'}
+            onClick={() => void onCheckAppUpdate()}
+          >
+            {pwaUpdate.status === 'updating'
+              ? 'Updating app…'
+              : pwaUpdate.status === 'available'
+                ? 'Install app update'
+                : checkingUpdate
+                  ? 'Checking for updates…'
+                  : 'Check for app updates'}
+          </button>
+          <button
+            type="button"
             className={btnClass()}
             disabled={busy}
             onClick={() => void onClearGameCache()}
@@ -521,6 +567,23 @@ export function AccountPage() {
             </div>
           </div>
         )}
+
+        <button
+          type="button"
+          className={btnClass(
+            pwaUpdate.status === 'available' ? { kind: 'primary' } : undefined,
+          )}
+          disabled={busy || checkingUpdate || pwaUpdate.status === 'updating'}
+          onClick={() => void onCheckAppUpdate()}
+        >
+          {pwaUpdate.status === 'updating'
+            ? 'Updating app…'
+            : pwaUpdate.status === 'available'
+              ? 'Install app update'
+              : checkingUpdate
+                ? 'Checking for updates…'
+                : 'Check for app updates'}
+        </button>
 
         <button
           type="button"

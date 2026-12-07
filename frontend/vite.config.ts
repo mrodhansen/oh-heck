@@ -16,7 +16,8 @@ export default defineConfig({
     tailwindcss(),
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
+      injectRegister: null,
       includeAssets: [
         'favicon.png',
         'favicon-32.png',
@@ -65,6 +66,8 @@ export default defineConfig({
       },
       workbox: {
         // App shell offline; API is network-first via app offline layer
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,xlsx}'],
         navigateFallback: `${base}index.html`.replace(/\/+/g, '/'),
         runtimeCaching: [
