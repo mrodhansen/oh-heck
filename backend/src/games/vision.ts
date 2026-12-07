@@ -1,4 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
+import {
+  extractTokenUsage,
+  safeAiProviderError,
+  type TokenUsage,
+} from '../ai/ai-provider-error';
 import { resolveGrokConfig } from './grok-auth';
 
 const XAI_CHAT_URL = 'https://api.x.ai/v1/chat/completions';
@@ -6,6 +11,9 @@ const GEMINI_CHAT_URL =
   'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 const MAX_IMAGE_CHARS = 5_500_000;
+const MAX_VISION_OUTPUT_TOKENS = 4_096;
+const VISION_FETCH_TIMEOUT_MS = 45_000;
+const FALLBACK_IMAGE_TOKEN_CHARS = 6_000;
 
 export type VisionProvider = 'gemini' | 'xai';
 
@@ -202,52 +210,79 @@ export async function readScorecard(args: {
   mimeType: ImageMime;
   config?: VisionConfig;
   fetchImpl?: typeof fetch;
+  onUsage?: (info: { model: string; usage: TokenUsage }) => Promise<void> | void;
 }): Promise<string> {
   const config = args.config ?? (await resolveVisionConfig());
   const fetchFn = args.fetchImpl ?? fetch;
   const label = config.provider === 'gemini' ? 'Gemini' : 'Grok';
-  const res = await fetchFn(config.url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${config.apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: config.model,
-      temperature: 0,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'image_url',
-              image_url: {
-                url: `data:${args.mimeType};base64,${args.base64}`,
-              },
+  const reqBody = JSON.stringify({
+    model: config.model,
+    temperature: 0,
+    max_tokens: MAX_VISION_OUTPUT_TOKENS,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'image_url',
+            image_url: {
+              url: `data:${args.mimeType};base64,${args.base64}`,
             },
-            { type: 'text', text: SCORECARD_PROMPT },
-          ],
-        },
-      ],
-    }),
+          },
+          { type: 'text', text: SCORECARD_PROMPT },
+        ],
+      },
+    ],
   });
+
+  let res: Response;
+  try {
+    res = await fetchFn(config.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: reqBody,
+      signal: AbortSignal.timeout(VISION_FETCH_TIMEOUT_MS),
+    });
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+    throw new BadRequestException(
+      isTimeout
+        ? 'Reading the scorecard took too long. Please try again.'
+        : 'Could not reach the AI service to read that scorecard. Please try again.',
+    );
+  }
 
   const text = await res.text();
   let body: unknown;
   try {
     body = JSON.parse(text) as unknown;
   } catch {
-    throw new BadRequestException(`${label} returned non-JSON (${res.status})`);
+    throw new BadRequestException(
+      safeAiProviderError(label, res.status, 'non-JSON response'),
+    );
   }
   if (!res.ok) {
     throw new BadRequestException(
-      providerErrorMessage(body) ?? `${label} failed (${res.status})`,
+      safeAiProviderError(label, res.status, providerErrorMessage(body)),
     );
   }
+
+  const usage = extractTokenUsage(
+    body,
+    SCORECARD_PROMPT.length + FALLBACK_IMAGE_TOKEN_CHARS,
+    text.length,
+  );
+  await args.onUsage?.({ model: config.model, usage });
+
   const parsed = body as XaiResponse;
   const content = parsed.choices?.[0]?.message?.content;
   if (content == null) {
-    throw new BadRequestException(`${label} returned no message`);
+    throw new BadRequestException(
+      safeAiProviderError(label, 502, 'returned no message'),
+    );
   }
   return messageText(content);
 }

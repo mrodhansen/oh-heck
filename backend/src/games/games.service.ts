@@ -6,7 +6,15 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { GameEventType, GameStatus, PlayMode, Prisma } from '@prisma/client';
+import {
+  AiFeature,
+  GameEventType,
+  GameStatus,
+  PlayMode,
+  Prisma,
+} from '@prisma/client';
+import { AiQuotaService } from '../ai/ai-quota.service';
+import type { PublicUser } from '../auth/auth.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RulesService } from '../rules/rules.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -107,6 +115,7 @@ export class GamesService {
     private readonly realtime: RealtimeGateway,
     @Inject(forwardRef(() => TournamentsService))
     private readonly tournaments: TournamentsService,
+    private readonly aiQuota: AiQuotaService,
   ) {}
 
   async listGames() {
@@ -305,14 +314,34 @@ export class GamesService {
     return this.emitGame(await this.toDetail(withSeatedPlayers(game)));
   }
 
-  async parseScorecardImage(dto: ParseScorecardImageDto) {
+  async parseScorecardImage(dto: ParseScorecardImageDto, user: PublicUser) {
     const split = splitImagePayload(dto.imageBase64);
     const mimeType = dto.mimeType ?? split.mimeType;
     assertImageSize(split.base64);
-    const text = await readScorecard({
-      base64: split.base64,
-      mimeType,
-    });
+
+    const releaseSlot = await this.aiQuota.acquireSlot(
+      user.id,
+      AiFeature.SCORECARD_VISION,
+    );
+    let text: string;
+    try {
+      text = await readScorecard({
+        base64: split.base64,
+        mimeType,
+        onUsage: async ({ model, usage }) => {
+          await this.aiQuota.recordUsage({
+            userId: user.id,
+            feature: AiFeature.SCORECARD_VISION,
+            model,
+            isRequestStart: true,
+            usage,
+          });
+        },
+      });
+    } finally {
+      releaseSlot();
+    }
+
     const draft = parseUnknownImport(extractJsonObject(text), {
       requireComplete: false,
     });

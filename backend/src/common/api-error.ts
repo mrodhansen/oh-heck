@@ -18,6 +18,7 @@ export const ApiErrorCode = {
   UNAUTHORIZED: 'UNAUTHORIZED',
   FORBIDDEN: 'FORBIDDEN',
   CONFLICT: 'CONFLICT',
+  RATE_LIMITED: 'RATE_LIMITED',
   VALIDATION: 'VALIDATION',
   BAD_REQUEST: 'BAD_REQUEST',
   INTERNAL: 'INTERNAL',
@@ -34,10 +35,22 @@ export type ApiErrorBody = {
 
 export class AppException extends HttpException {
   readonly code: ApiErrorCode;
+  readonly details?: string[];
 
-  constructor(status: HttpStatus, code: ApiErrorCode, message: string) {
-    super({ statusCode: status, code, message }, status);
+  constructor(
+    status: HttpStatus,
+    code: ApiErrorCode,
+    message: string,
+    details?: string[],
+  ) {
+    super(
+      details?.length
+        ? { statusCode: status, code, message, details }
+        : { statusCode: status, code, message },
+      status,
+    );
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -64,6 +77,18 @@ export function conflict(message: string, code: ApiErrorCode = ApiErrorCode.CONF
   return new AppException(HttpStatus.CONFLICT, code, message);
 }
 
+export function tooManyRequests(
+  message: string,
+  details?: string[],
+): AppException {
+  return new AppException(
+    HttpStatus.TOO_MANY_REQUESTS,
+    ApiErrorCode.RATE_LIMITED,
+    message,
+    details,
+  );
+}
+
 export function exceptionMessage(err: unknown): string {
   if (err instanceof HttpException) {
     return messageFromHttpException(err).message;
@@ -80,6 +105,7 @@ export function mapException(exception: unknown): ApiErrorBody {
       statusCode: exception.getStatus(),
       code: exception.code,
       message: exceptionMessage(exception),
+      ...(exception.details?.length ? { details: exception.details } : {}),
     };
   }
 
@@ -170,6 +196,7 @@ function inferCode(
   if (status === 401) return ApiErrorCode.UNAUTHORIZED;
   if (status === 403) return ApiErrorCode.FORBIDDEN;
   if (status === 409) return ApiErrorCode.CONFLICT;
+  if (status === 429) return ApiErrorCode.RATE_LIMITED;
   if (status === 400) return ApiErrorCode.BAD_REQUEST;
   if (status >= 500) return ApiErrorCode.INTERNAL;
   return ApiErrorCode.BAD_REQUEST;

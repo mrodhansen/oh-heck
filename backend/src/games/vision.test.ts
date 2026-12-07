@@ -122,12 +122,18 @@ describe('readScorecard', () => {
   it('returns the assistant text and sends the image as a data URL', async () => {
     let seenUrl = '';
     let seenBody: unknown;
+    let seenUsage: { model: string; totalTokens: number } | null = null;
     const fetchImpl: typeof fetch = async (url, init) => {
       seenUrl = String(url);
       seenBody = JSON.parse(String(init?.body));
       return new Response(
         JSON.stringify({
           choices: [{ message: { role: 'assistant', content: '{"ok":true}' } }],
+          usage: {
+            prompt_tokens: 1200,
+            completion_tokens: 300,
+            total_tokens: 1500,
+          },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
@@ -138,12 +144,20 @@ describe('readScorecard', () => {
       mimeType: 'image/png',
       config: gemini,
       fetchImpl,
+      onUsage: ({ model, usage }) => {
+        seenUsage = { model, totalTokens: usage.totalTokens };
+      },
     });
 
     expect(text).toBe('{"ok":true}');
     expect(seenUrl).toBe(gemini.url);
+    expect(seenUsage).toEqual({
+      model: 'gemini-4-hydrogen',
+      totalTokens: 1500,
+    });
     expect(seenBody).toMatchObject({
       model: 'gemini-4-hydrogen',
+      max_tokens: 4096,
       messages: [
         {
           role: 'user',
@@ -159,23 +173,30 @@ describe('readScorecard', () => {
     });
   });
 
-  it('surfaces API error messages', async () => {
+  it('sanitizes upstream 429 API error messages without leaking raw provider text', async () => {
     const fetchImpl: typeof fetch = async () =>
-      new Response(JSON.stringify({ error: { message: 'quota' } }), {
-        status: 429,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    await expect(
-      readScorecard({
-        base64: 'a'.repeat(40),
-        mimeType: 'image/jpeg',
-        config: gemini,
-        fetchImpl,
-      }),
-    ).rejects.toThrow(/quota/);
+      new Response(
+        JSON.stringify({
+          error: { message: 'quota exceeded for key AIzaSySecretKey1234567890' },
+        }),
+        {
+          status: 429,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
+    const err = await readScorecard({
+      base64: 'a'.repeat(40),
+      mimeType: 'image/jpeg',
+      config: gemini,
+      fetchImpl,
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    const msg = (err as Error).message;
+    expect(msg).toMatch(/temporarily rate-limited/i);
+    expect(msg).not.toContain('AIzaSy');
   });
 
-  it('labels the provider in the error when the body has none', async () => {
+  it('returns a safe unavailable message when the provider returns non-JSON 502', async () => {
     const fetchImpl: typeof fetch = async () =>
       new Response('not json', { status: 502 });
     await expect(
@@ -185,7 +206,7 @@ describe('readScorecard', () => {
         config: gemini,
         fetchImpl,
       }),
-    ).rejects.toThrow(/Gemini returned non-JSON \(502\)/);
+    ).rejects.toThrow(/temporarily unavailable/i);
   });
 });
 

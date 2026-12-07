@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AiModule } from './ai/ai.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RulesModule } from './rules/rules.module';
 import { GamesModule } from './games/games.module';
@@ -13,6 +14,7 @@ import { HealthController } from './health.controller';
   controllers: [HealthController],
   imports: [
     PrismaModule,
+    AiModule,
     RulesModule,
     RealtimeModule,
     AuthModule,

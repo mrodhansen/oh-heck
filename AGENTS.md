@@ -10,16 +10,24 @@
 
 Pages build var: `VITE_API_URL=https://oh-heck.mrodhansen.com/api` (hardcoded in `.github/workflows/deploy-pages.yml`).
 
-## AI provider (scorecard photo import)
+## AI provider (scorecard photo import & stats chat)
 
-The photo import calls either Gemini or xAI, same OpenAI-compatible request shape.
+Photo import and stats chat call either Gemini or xAI using the same OpenAI-compatible request shape.
 
 | Var | Meaning |
 |-----|---------|
 | `AI_PROVIDER` | `gemini` or `xai`. Unset means: Gemini when `GEMINI_API_KEY` is set, otherwise xAI. |
-| `GEMINI_API_KEY` | Google AI Studio key. |
-| `GEMINI_VISION_MODEL` | Defaults to `gemini-4-hydrogen`. |
+| `GEMINI_API_KEY` | Google AI Studio key (shared by scorecard photo import and stats chat). |
+| `GEMINI_VISION_MODEL` | Scorecard photo import model. Defaults to `gemini-4-hydrogen`. |
+| `GEMINI_CHAT_MODEL` | Stats chat model. Defaults to `gemini-4-neon`. |
 | `XAI_API_KEY`, `OPENCODE_AUTH_PATH` | The xAI fallback, unchanged. |
+| `AI_MAX_CONCURRENT_PER_USER` | Active AI requests per user (default `1`). |
+| `AI_USER_BURST_LIMIT` | AI requests per user in a rolling 10-minute window (default `8`). |
+| `AI_USER_DAILY_CHAT_LIMIT` | Stats chat questions per user per rolling 24 hours (default `30`). |
+| `AI_USER_DAILY_VISION_LIMIT` | Scorecard photo scans per user per rolling 24 hours (default `15`). |
+| `AI_USER_DAILY_TOKEN_LIMIT` | Total tokens per user per rolling 24 hours across chat + vision (default `150000`). |
+| `AI_GLOBAL_DAILY_REQUEST_LIMIT` | Site-wide AI request circuit breaker per rolling 24 hours (default `200`). |
+| `AI_GLOBAL_DAILY_TOKEN_LIMIT` | Site-wide token circuit breaker per rolling 24 hours (default `750000`). |
 
 Gemini goes through `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`.
 In prod these are compose service env on the box (`mrodhansen-box/docker-compose.yml`), never baked into the image.

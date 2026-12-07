@@ -9,6 +9,8 @@ loadEnv();
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // Trust the single Caddy reverse proxy hop so req.ip reflects the real client IP.
+  app.set('trust proxy', 1);
 
   // GitHub Pages (and any origin) can call the API.
   // Note: CORS_ORIGIN="*" as a string-array breaks the cors package — use true to reflect Origin.

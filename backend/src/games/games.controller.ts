@@ -40,8 +40,12 @@ export class GamesController {
   }
 
   @Post('import/parse-image')
-  parseScorecardImage(@Body() dto: ParseScorecardImageDto) {
-    return this.games.parseScorecardImage(dto);
+  @UseGuards(AuthGuard)
+  parseScorecardImage(
+    @Body() dto: ParseScorecardImageDto,
+    @CurrentUser() user: PublicUser,
+  ) {
+    return this.games.parseScorecardImage(dto, user);
   }
 
   @Post('import')

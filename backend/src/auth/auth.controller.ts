@@ -19,6 +19,7 @@ import {
   UpdateAccountDto,
 } from './dto';
 import { AuthGuard, CurrentUser, OptionalAuth } from './auth.decorators';
+import { AuthRateLimitService } from './auth-rate-limit';
 import type { PublicUser } from './auth.service';
 import {
   clearSessionCookie,
@@ -32,13 +33,17 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly stats: StatsService,
+    private readonly rateLimit: AuthRateLimitService,
   ) {}
 
   @Post('register')
   async register(
+    @Req() req: Request,
     @Body() dto: RegisterDto,
     @Res({ passthrough: true }) res: Response,
   ) {
+    this.rateLimit.assertRegisterAllowed(req.ip);
+    this.rateLimit.recordRegister(req.ip);
     const { user, token } = await this.auth.register(dto);
     setSessionCookie(res, token);
     return { user, token };
@@ -46,12 +51,20 @@ export class AuthController {
 
   @Post('login')
   async login(
+    @Req() req: Request,
     @Body() dto: LoginDto,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { user, token } = await this.auth.login(dto);
-    setSessionCookie(res, token);
-    return { user, token };
+    this.rateLimit.assertLoginAllowed(req.ip, dto.username);
+    try {
+      const { user, token } = await this.auth.login(dto);
+      this.rateLimit.clearLoginFailures(req.ip, dto.username);
+      setSessionCookie(res, token);
+      return { user, token };
+    } catch (err) {
+      this.rateLimit.recordLoginFailure(req.ip, dto.username);
+      throw err;
+    }
   }
 
   @Post('logout')
