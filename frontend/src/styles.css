@@ -142,6 +142,9 @@
 @layer base {
   html {
     color-scheme: light;
+    /* Stop iOS from resizing text (and therefore zooming) on rotate/focus. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   html,
@@ -149,6 +152,8 @@
   #root {
     height: 100%;
     overflow: hidden;
+    /* `manipulation` keeps scrolling and taps but drops double-tap zoom. */
+    touch-action: manipulation;
   }
 
   body {

@@ -8,11 +8,13 @@ import { startSyncListeners } from './offline/sync';
 import { startPwaUpdateWatcher } from './pwa/update';
 import { getCastAppId } from './cast/snapshot';
 import { initCast } from './cast/sender';
+import { disablePageZoom } from './noZoom';
 import './styles.css';
 
 const baseraw = import.meta.env.BASE_URL || '/';
 const basename = baseraw.endsWith('/') ? baseraw.slice(0, -1) : baseraw;
 
+disablePageZoom();
 startApiStatusWatcher();
 startSyncListeners();
 startPwaUpdateWatcher();
