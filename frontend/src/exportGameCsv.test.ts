@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { GameDetail, RoundDetail, RoundEntry } from './api';
 import {
   buildGameExportCsv,
+  buildGameExportJson,
+  buildGameExportXml,
   gameExportDate,
   gameExportFilename,
 } from './exportGameCsv';
@@ -202,6 +204,16 @@ describe('buildGameExportCsv', () => {
     });
     const lines = buildGameExportCsv(g).trimEnd().split('\n');
     expect(lines).toHaveLength(1);
+  });
+});
+
+describe('Game export titles', () => {
+  it('keeps the online room code out of the downloaded game', () => {
+    const live = game({ name: 'Live 5712', liveCode: '5712', playMode: 'ONLINE' });
+    for (const contents of [buildGameExportJson(live), buildGameExportXml(live)]) {
+      expect(contents).toContain('Online game');
+      expect(contents).not.toContain('5712');
+    }
   });
 });
 

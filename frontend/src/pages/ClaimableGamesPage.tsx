@@ -1,72 +1,43 @@
-import { useEffect, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { useState } from 'react';
+import { Navigate } from 'react-router-dom';
+import { CheckCircle2 } from 'lucide-react';
 import {
   authApi,
   claimSelectedGames,
-  type ClaimableGame,
+  type AuthUser,
 } from '../auth';
 import { toUserMessage } from '../api/errors';
 import { ClaimableGameCard } from '../components/ClaimableGameCard';
+import { BlockedScreen } from '../components/BlockedScreen';
 import { useAuth } from '../useAuth';
-import {
-  actionBar,
-  banner,
-  bannerOk,
-  btnClass,
-  card,
-  cn,
-  empty,
-  fillCenter,
-  hint,
-  list,
-  pageFit,
-  pageFitBody,
-  pageFitHeader,
-  pageHeader,
-  pageTitle,
-  stack,
-} from '../ui';
+import { actionBar, Button, EmptyState, list, Notice, Page, RetryNotice } from '../ui';
+import { usePageData } from './useSyncedData';
 
 export function ClaimableGamesPage() {
-  const { user, loading: authLoading } = useAuth();
-  const [games, setGames] = useState<ClaimableGame[]>([]);
+  const { user, loading, refresh } = useAuth();
+  if (loading) return <BlockedScreen title="Claim games" backTo="/account" loading onRetry={refresh} />;
+  if (!user) return <Navigate to="/account" replace />;
+  return <Claims key={user.id} user={user} />;
+}
+
+function Claims({ user }: { user: AuthUser }) {
+  const { data, error: loadError, refresh, update } = usePageData(authApi.claimable, 'Could not load games to claim');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!user) {
-      setGames([]);
-      setSelected(new Set());
-      setError(null);
-      setLoading(false);
-      return;
-    }
-    let alive = true;
-    setLoading(true);
-    authApi
-      .claimable()
-      .then((data) => {
-        if (!alive) return;
-        setGames(data);
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        setGames([]);
-        setError(toUserMessage(err, 'Could not load games to claim'));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [user]);
+  if (!data) {
+    return <BlockedScreen title="Claim games" backTo="/account" loading={!loadError} message={loadError} onRetry={refresh} />;
+  }
+  const games = data;
+  const ids = games.filter((game) => selected.has(game.id)).map((game) => game.id);
+  const n = ids.length;
+  const allOn = n > 0 && n === games.length;
 
   function toggle(gameId: string) {
+    setError(null);
+    setMessage(null);
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(gameId)) next.delete(gameId);
@@ -76,26 +47,25 @@ export function ClaimableGamesPage() {
   }
 
   function toggleAll() {
-    if (selected.size === games.length) {
-      setSelected(new Set());
-      return;
-    }
-    setSelected(new Set(games.map((g) => g.id)));
+    setError(null);
+    setMessage(null);
+    setSelected(allOn ? new Set() : new Set(games.map((g) => g.id)));
   }
 
   async function onClaim() {
-    if (!user || selected.size === 0) return;
-    const ids = games.map((g) => g.id).filter((id) => selected.has(id));
+    if (busy || n === 0) return;
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
+      let remaining = games;
       const { claimedIds } = await claimSelectedGames(
         games,
         ids,
         user,
         (id) => {
-          setGames((prev) => prev.filter((g) => g.id !== id));
+          remaining = remaining.filter((game) => game.id !== id);
+          update(remaining);
           setSelected((prev) => {
             const next = new Set(prev);
             next.delete(id);
@@ -113,81 +83,46 @@ export function ClaimableGamesPage() {
     }
   }
 
-  if (authLoading) {
-    return <div className={cn(empty, fillCenter)}>Loading…</div>;
-  }
-  if (!user) {
-    return <Navigate to="/account" replace />;
-  }
-
-  const allOn = games.length > 0 && selected.size === games.length;
-  const n = selected.size;
-
   return (
-    <div className={pageFit}>
-      <div className={pageFitHeader}>
-        <div className={pageHeader}>
-          <h2 className={pageTitle}>Claim your games</h2>
-          <Link to="/account" className={btnClass({ kind: 'ghost', size: 'sm' })}>
-            Back
-          </Link>
-        </div>
-        <p className={cn(hint, 'm-0')}>
-          Check the games you played, then claim them.
-        </p>
-      </div>
-      <div className={cn(pageFitBody, stack)}>
-        {error && <div className={banner}>{error}</div>}
-        {message && <div className={bannerOk}>{message}</div>}
-        {loading && <div className={empty}>Looking for games…</div>}
-        {!loading && !error && games.length === 0 && (
-          <div className={empty}>No games to claim.</div>
-        )}
-        {!loading && games.length > 0 && (
-          <div className={cn(card, stack)}>
-            <button
-              type="button"
-              className={btnClass({ kind: 'ghost', size: 'sm' })}
-              disabled={busy}
-              onClick={toggleAll}
-            >
-              {allOn ? 'Clear all' : 'Select all'}
-            </button>
-            <div
-              className={cn(
-                list,
-                'mt-1 overflow-visible rounded-none border-x-0 border-b-0 bg-transparent',
-              )}
-            >
-              {games.map((g) => (
-                <ClaimableGameCard
-                  key={g.id}
-                  game={g}
-                  user={user}
-                  selected={selected.has(g.id)}
-                  onToggle={toggle}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-      {!loading && games.length > 0 && (
+    <Page
+      title="Claim games"
+      back="/account"
+      error={error}
+      footer={games.length > 0 && (
         <div className={actionBar}>
-          <button
-            type="button"
-            className={btnClass({ kind: 'primary', block: true })}
+          <Button kind="ghost" disabled={busy} onClick={toggleAll}>
+            {allOn ? 'Clear all' : 'Select all'}
+          </Button>
+          <Button
+            kind="primary"
+            className="flex-1"
             disabled={busy || n === 0}
-            onClick={() => void onClaim()}
+            onClick={onClaim}
           >
-            {busy
-              ? '…'
-              : n === 0
-                ? 'Claim games'
-                : `Claim ${n} game${n === 1 ? '' : 's'}`}
-          </button>
+            {busy ? 'Claiming…' : n === 0 ? 'Claim games' : `Claim ${n} game${n === 1 ? '' : 's'}`}
+          </Button>
         </div>
       )}
-    </div>
+    >
+      {message && <Notice tone="success" reveal>{message}</Notice>}
+      {loadError && <RetryNotice onRetry={refresh}>{loadError}</RetryNotice>}
+      {!loadError && games.length === 0 && (
+        <EmptyState icon={CheckCircle2}>No games to claim.</EmptyState>
+      )}
+      {games.length > 0 && (
+        <div className={list}>
+          {games.map((game) => (
+            <ClaimableGameCard
+              key={game.id}
+              game={game}
+              user={user}
+              selected={selected.has(game.id)}
+              disabled={busy}
+              onToggle={toggle}
+            />
+          ))}
+        </div>
+      )}
+    </Page>
   );
 }

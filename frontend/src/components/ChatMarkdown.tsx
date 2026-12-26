@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { cn, tableScroll, textLink } from '../ui';
 import {
   parseChatBlocks,
@@ -11,6 +11,15 @@ function alignClass(align: TableAlign): string {
   if (align === 'right') return 'text-right';
   if (align === 'center') return 'text-center';
   return 'text-left';
+}
+
+function ChatGameLink({ href, label }: { href: string; label: string }) {
+  const [params] = useSearchParams();
+  return (
+    <Link to={href} state={{ from: 'chat', chatId: params.get('chat') }} className={textLink}>
+      {label}
+    </Link>
+  );
 }
 
 function InlineContent({ text }: { text: string }) {
@@ -36,16 +45,7 @@ function InlineContent({ text }: { text: string }) {
           );
         }
         if (tok.type === 'gameLink') {
-          return (
-            <Link
-              key={idx}
-              to={tok.href}
-              state={{ from: 'stats' }}
-              className={textLink}
-            >
-              {tok.label}
-            </Link>
-          );
+          return <ChatGameLink key={idx} href={tok.href} label={tok.label} />;
         }
         return <Fragment key={idx}>{tok.text}</Fragment>;
       })}
@@ -82,6 +82,7 @@ export function ChatMarkdown({ content }: { content: string }) {
           return (
             <pre
               key={idx}
+              tabIndex={0}
               className="m-0 overflow-x-auto rounded-btn border border-line bg-sand-50 p-2.5 font-mono text-kicker leading-snug text-grey-800"
             >
               <code>{block.code}</code>
@@ -95,7 +96,7 @@ export function ChatMarkdown({ content }: { content: string }) {
               key={idx}
               className="overflow-hidden rounded-btn border border-line bg-surface"
             >
-              <div className={tableScroll}>
+              <div className={tableScroll} tabIndex={0} role="region" aria-label="Results">
                 <table className="w-max min-w-full border-collapse text-hint tabular-nums tablet:w-full">
                   <thead>
                     <tr>

@@ -1,5 +1,5 @@
 import { httpRequest, HttpError } from './api/http';
-import { isNetworkFailure } from './api/errors';
+import { CacheMissError, isNetworkFailure } from './api/errors';
 import type {
   CardJson,
   CardPlayRecord,
@@ -9,15 +9,18 @@ import type {
 } from './types/cards';
 import type { OhHeckRules } from './types/rules';
 import {
-  cacheGame,
-  cacheTournament,
-  getAllCachedGames,
+  applyServerUpdates,
   getAllCachedTournaments,
   getCachedGame,
   getCachedTournament,
   kvGet,
   kvSet,
+  type GameChange,
+  type TournamentChange,
 } from './offline/db';
+import {
+  hasPendingGameChanges, isStandaloneGame, readGameList, requireSyncedGameForClaim, saveGameList,
+} from './offline/gameList';
 import {
   createLocalGame,
   localSetBids,
@@ -30,7 +33,6 @@ import {
 import {
   createLocalTournament,
   localAddPlayer,
-  localMarkTableFromGame,
   localRemovePlayer,
   localSeatTables,
   localStartTable,
@@ -39,7 +41,6 @@ import {
 import {
   enqueue,
   flushOutbox,
-  gameIdsWithPendingOps,
   isApiReady,
   isOnline,
   tournamentIdsWithPendingOps,
@@ -598,49 +599,51 @@ function normalizeGame(raw: GameDetail): GameDetail {
   };
 }
 
-async function rememberGame(game: GameDetail): Promise<GameDetail> {
+async function readCachedGame(id: string): Promise<GameDetail> {
+  const cached = await getCachedGame<GameDetail>(id);
+  if (!cached) throw new CacheMissError('Game');
+  return normalizeGame(cached);
+}
+
+async function rememberGame(game: GameDetail, operation?: GameChange): Promise<GameDetail> {
   const normalized = normalizeGame(game);
-  await cacheGame(normalized);
+  if (operation) await enqueue({ game: normalized, operation });
+  else if (!(await applyServerUpdates({ games: [normalized] }))) return readCachedGame(game.id);
   const list = (await kvGet<GameSummary[]>('gameList')) ?? [];
-  const summary = toSummary(normalized);
-  const next = [summary, ...list.filter((g) => g.id !== game.id)];
-  await kvSet('gameList', next);
+  const next = list.filter((g) => g.id !== game.id);
+  if (isStandaloneGame(normalized)) next.unshift(toSummary(normalized));
+  await saveGameList(next);
 
   if (normalized.tournamentId) {
     const t = await getCachedTournament<TournamentDetail>(
       normalized.tournamentId,
     );
-    if (t) {
-      await rememberTournament(localMarkTableFromGame(t, normalized));
-    }
+    if (t) await saveTournamentSummary(t);
   }
   return normalized;
 }
 
+async function readCachedTournament(id: string): Promise<TournamentDetail> {
+  const cached = await getCachedTournament<TournamentDetail>(id);
+  if (!cached) throw new CacheMissError('Tournament');
+  return cached;
+}
+
 async function rememberTournament(
   t: TournamentDetail,
+  operation?: TournamentChange,
 ): Promise<TournamentDetail> {
-  await cacheTournament(t);
+  if (operation) await enqueue({ tournament: t, operation });
+  else if (!(await applyServerUpdates({ tournaments: [t] }))) return readCachedTournament(t.id);
+  await saveTournamentSummary(t);
+  return t;
+}
+
+async function saveTournamentSummary(t: TournamentDetail) {
   const list = (await kvGet<TournamentSummary[]>('tournamentList')) ?? [];
   const summary = toTournamentSummary(t);
   const next = [summary, ...list.filter((x) => x.id !== t.id)];
   await kvSet('tournamentList', next);
-  return t;
-}
-
-async function mergeGameList(server: GameSummary[]): Promise<GameSummary[]> {
-  const pending = await gameIdsWithPendingOps();
-  const localGames = await getAllCachedGames<GameDetail>();
-  const byId = new Map(server.map((g) => [g.id, g]));
-  for (const g of localGames) {
-    if (pending.has(g.id) || !byId.has(g.id)) {
-      byId.set(g.id, toSummary(g));
-    }
-  }
-  return [...byId.values()].sort(
-    (a, b) =>
-      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-  );
 }
 
 async function mergeTournamentList(
@@ -679,39 +682,29 @@ export const api = {
     if (isApiReady()) {
       try {
         const flush = await flushOutbox();
-        if (flush.error) {
-          // Still show merged local+any server we can get
-          const cached = (await kvGet<GameSummary[]>('gameList')) ?? [];
-          return mergeGameList(cached);
-        }
+        if (flush.error) return readGameList();
         const list = await httpRequest<GameSummary[]>('/games');
-        const merged = await mergeGameList(list);
-        await kvSet('gameList', merged);
+        const merged = await readGameList(list);
+        await saveGameList(merged);
         return merged;
       } catch (e) {
         if (!shouldGoOffline(e)) throw e;
       }
     }
-    const cached = (await kvGet<GameSummary[]>('gameList')) ?? [];
-    return mergeGameList(cached);
+    return readGameList();
   },
 
   getGame: async (id: string): Promise<GameDetail> => {
-    const pending = await gameIdsWithPendingOps();
-    if (isApiReady() && !pending.has(id)) {
+    if (isApiReady() && !(await hasPendingGameChanges(id))) {
       try {
-        const flush = await flushOutbox();
-        if (!flush.error) {
-          const game = await httpRequest<GameDetail>(`/games/${id}`);
-          return rememberGame(game);
-        }
+        const game = await httpRequest<GameDetail>(`/games/${id}`);
+        if (game.id !== id) throw new Error('Received scores for a different game.');
+        return rememberGame(game);
       } catch (e) {
         if (!shouldGoOffline(e)) throw e;
       }
     }
-    const cached = await getCachedGame<GameDetail>(id);
-    if (cached) return normalizeGame(cached);
-    throw new Error('Game not available offline');
+    return readCachedGame(id);
   },
 
   createGame: async (
@@ -751,8 +744,7 @@ export const api = {
       playerUserIds,
       superScorer,
     });
-    await rememberGame(local);
-    await enqueue({
+    return rememberGame(local, {
       type: 'createGame',
       payload: {
         playerNames,
@@ -763,7 +755,6 @@ export const api = {
         ...(superScorer ? { superScorer: true } : {}),
       },
     });
-    return local;
   },
 
   parseScorecardImage: async (args: {
@@ -824,12 +815,10 @@ export const api = {
       throw new Error('Prelim edits locked — reconnect to sync tournament state');
     }
     const next = localSetBids(normalized, roundNumber, bids, forceBurn);
-    await rememberGame(next);
-    await enqueue({
+    return rememberGame(next, {
       type: 'setBids',
       payload: { gameId, roundNumber, bids, forceBurn },
     });
-    return next;
   },
 
   setTricks: async (
@@ -861,12 +850,10 @@ export const api = {
       throw new Error('Prelim edits locked — reconnect to sync tournament state');
     }
     const next = localSetTricks(normalized, roundNumber, tricks);
-    await rememberGame(next);
-    await enqueue({
+    return rememberGame(next, {
       type: 'setTricks',
       payload: { gameId, roundNumber, tricks },
     });
-    return next;
   },
 
   setSuperPlay: async (
@@ -906,12 +893,10 @@ export const api = {
       body.trumpCard,
       body.plays,
     );
-    await rememberGame(next);
-    await enqueue({
+    return rememberGame(next, {
       type: 'setSuperPlay',
       payload: { gameId, roundNumber, ...body },
     });
-    return next;
   },
 
   updateRound: async (
@@ -953,12 +938,10 @@ export const api = {
       body.tricks,
       body.forceBurn === true,
     );
-    await rememberGame(next);
-    await enqueue({
+    return rememberGame(next, {
       type: 'updateRound',
       payload: { gameId, roundNumber, ...body },
     });
-    return next;
   },
 
   claimSeat: async (gameId: string, playerId: string): Promise<GameDetail> => {
@@ -969,6 +952,7 @@ export const api = {
           : 'Sign in and go online to claim a seat',
       );
     }
+    await requireSyncedGameForClaim(gameId);
     const game = await httpRequest<GameDetail>(`/games/${gameId}/claim`, {
       method: 'POST',
       body: JSON.stringify({ playerId }),
@@ -997,12 +981,10 @@ export const api = {
     const current = await getCachedGame<GameDetail>(gameId);
     if (!current) throw new Error('Game not available offline');
     const next = localUpdateNotes(normalizeGame(current), notes);
-    await rememberGame(next);
-    await enqueue({
+    return rememberGame(next, {
       type: 'updateNotes',
       payload: { gameId, notes },
     });
-    return next;
   },
 
   getStats: async (): Promise<StatsResponse> => {
@@ -1023,7 +1005,7 @@ export const api = {
     }
     const cached = await kvGet<StatsResponse>('stats');
     if (cached) return cached;
-    throw new Error('Stats not available offline');
+    throw new CacheMissError('Stats');
   },
 
   listStatsChats: async (): Promise<StatsChatSummary[]> => {
@@ -1135,9 +1117,7 @@ export const api = {
         if (!shouldGoOffline(e)) throw e;
       }
     }
-    const cached = await getCachedTournament<TournamentDetail>(id);
-    if (cached) return cached;
-    throw new Error('Tournament not available offline');
+    return readCachedTournament(id);
   },
 
   createTournament: async (args: {
@@ -1164,8 +1144,7 @@ export const api = {
     }
 
     const local = createLocalTournament(args);
-    await rememberTournament(local);
-    await enqueue({
+    return rememberTournament(local, {
       type: 'createTournament',
       payload: {
         id: args.id,
@@ -1173,7 +1152,6 @@ export const api = {
         name: args.name,
       },
     });
-    return local;
   },
 
   addTournamentPlayer: async (
@@ -1201,12 +1179,10 @@ export const api = {
     const current = await getCachedTournament<TournamentDetail>(tournamentId);
     if (!current) throw new Error('Tournament not available offline');
     const next = localAddPlayer(current, name, playerId);
-    await rememberTournament(next);
-    await enqueue({
+    return rememberTournament(next, {
       type: 'addTournamentPlayer',
       payload: { tournamentId, name, id: playerId },
     });
-    return next;
   },
 
   removeTournamentPlayer: async (
@@ -1230,12 +1206,10 @@ export const api = {
     const current = await getCachedTournament<TournamentDetail>(tournamentId);
     if (!current) throw new Error('Tournament not available offline');
     const next = localRemovePlayer(current, playerId);
-    await rememberTournament(next);
-    await enqueue({
+    return rememberTournament(next, {
       type: 'removeTournamentPlayer',
       payload: { tournamentId, playerId },
     });
-    return next;
   },
 
   seatTournament: async (tournamentId: string): Promise<TournamentDetail> => {
@@ -1256,12 +1230,10 @@ export const api = {
     const current = await getCachedTournament<TournamentDetail>(tournamentId);
     if (!current) throw new Error('Tournament not available offline');
     const { tournament, plan } = localSeatTables(current);
-    await rememberTournament(tournament);
-    await enqueue({
+    return rememberTournament(tournament, {
       type: 'seatTournament',
       payload: { tournamentId, tables: plan },
     });
-    return tournament;
   },
 
   startTournamentTable: async (
@@ -1292,18 +1264,21 @@ export const api = {
     const current = await getCachedTournament<TournamentDetail>(tournamentId);
     if (!current) throw new Error('Tournament not available offline');
     const started = localStartTable(current, tableId, { superScorer });
-    await rememberTournament(started.tournament);
-    await rememberGame(started.game);
     await enqueue({
-      type: 'startTournamentTable',
-      payload: {
-        tournamentId,
-        tableId,
-        gameId: started.gameId,
-        playerIds: started.playerIds,
-        ...(superScorer ? { superScorer: true } : {}),
+      game: started.game,
+      tournament: started.tournament,
+      operation: {
+        type: 'startTournamentTable',
+        payload: {
+          tournamentId,
+          tableId,
+          gameId: started.gameId,
+          playerIds: started.playerIds,
+          ...(superScorer ? { superScorer: true } : {}),
+        },
       },
     });
+    await saveTournamentSummary(started.tournament);
     return { tournament: started.tournament, game: started.game };
   },
 };

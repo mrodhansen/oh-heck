@@ -1,73 +1,66 @@
 import type { GameDetail } from '../api';
+import { withTimeout } from '../withTimeout';
 import {
   assertCastMessageSize,
   CAST_NAMESPACE,
+  getCastAppId,
   toCastBoardMessage,
 } from './snapshot';
 
-function framework(): NonNullable<Window['cast']>['framework'] {
-  const fw = window.cast?.framework;
-  if (!fw) {
-    throw new Error('Cast framework not loaded');
-  }
-  return fw;
-}
+const CAST_WAIT_MS = 6_000;
+const DEVICE_PICKER_MS = 60_000;
+const UNAVAILABLE = 'Casting is unavailable. Open the TV board or copy the link.';
 
-export function loadCastSender(): Promise<void> {
-  if (window.cast?.framework) return Promise.resolve();
+let loading: Promise<CastFrameworkLike> | null = null;
+
+export function loadCastSender(): Promise<CastFrameworkLike> {
+  if (window.cast?.framework) return Promise.resolve(window.cast.framework);
   if (window.__ohHeckCastAvailable === false) {
-    return Promise.reject(new Error('Cast API unavailable'));
+    return Promise.reject(new Error(UNAVAILABLE));
   }
-  return new Promise((resolve, reject) => {
-    const previous = window.__ohHeckOnCastReady;
+  if (loading) return loading;
+  const sender = new Promise<CastFrameworkLike>((resolve, reject) => {
     window.__ohHeckOnCastReady = (available) => {
-      previous?.(available);
-      if (available && window.cast?.framework) resolve();
-      else reject(new Error('Cast API unavailable'));
+      if (available && window.cast?.framework) resolve(window.cast.framework);
+      else reject(new Error(UNAVAILABLE));
     };
-    if (window.cast?.framework) {
-      resolve();
-      return;
-    }
-    if (window.__ohHeckCastAvailable === false) {
-      reject(new Error('Cast API unavailable'));
-    }
   });
+  loading = withTimeout(sender, CAST_WAIT_MS, UNAVAILABLE).finally(() => {
+    loading = null;
+    delete window.__ohHeckOnCastReady;
+  });
+  return loading;
 }
 
-let readyAppId: string | null = null;
+let initialized: CastContextLike | null = null;
 
-export async function initCast(appId: string): Promise<void> {
-  if (!appId) {
-    throw new Error('Missing Cast app id');
+export async function initCast() {
+  const framework = await loadCastSender();
+  const context = framework.CastContext.getInstance();
+  if (context !== initialized) {
+    const autoJoin = window.chrome?.cast?.AutoJoinPolicy?.ORIGIN_SCOPED;
+    context.setOptions({
+      receiverApplicationId: getCastAppId(),
+      androidReceiverCompatible: true,
+      ...(autoJoin ? { autoJoinPolicy: autoJoin } : {}),
+    });
+    initialized = context;
   }
-  await loadCastSender();
-  if (readyAppId === appId) return;
-  const autoJoin = window.chrome?.cast?.AutoJoinPolicy?.ORIGIN_SCOPED;
-  framework().CastContext.getInstance().setOptions({
-    receiverApplicationId: appId,
-    androidReceiverCompatible: true,
-    ...(autoJoin ? { autoJoinPolicy: autoJoin } : {}),
-  });
-  readyAppId = appId;
+  return { context, sessionEvent: framework.CastContextEventType.SESSION_STATE_CHANGED };
 }
 
-export function currentCastSession(): CastSessionLike | null {
-  if (!window.cast?.framework) return null;
-  return window.cast.framework.CastContext.getInstance().getCurrentSession();
+export async function startCastSession(): Promise<CastSessionLike> {
+  const { context } = await initCast();
+  const active = context.getCurrentSession();
+  if (active) return active;
+  await withTimeout(context.requestSession(), DEVICE_PICKER_MS, 'No TV selected. Try again.');
+  const session = context.getCurrentSession();
+  if (!session) throw new Error('Could not connect to a TV. Try again.');
+  return session;
 }
 
-export async function startCastSession(appId: string): Promise<void> {
-  await initCast(appId);
-  const ctx = framework().CastContext.getInstance();
-  if (ctx.getCurrentSession()) return;
-  await ctx.requestSession();
-}
-
-export async function sendCastBoard(game: GameDetail): Promise<void> {
-  const session = currentCastSession();
-  if (!session) return;
+export async function sendCastBoard(session: CastSessionLike, game: GameDetail): Promise<void> {
   const message = toCastBoardMessage(game);
   assertCastMessageSize(message);
-  await session.sendMessage(CAST_NAMESPACE, message);
+  await withTimeout(session.sendMessage(CAST_NAMESPACE, message), CAST_WAIT_MS, 'Could not update the TV.');
 }

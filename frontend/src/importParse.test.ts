@@ -5,7 +5,7 @@ import {
   buildGameExportJson,
   buildGameExportXml,
 } from './exportGameCsv';
-import { validateImportDraft } from './importDraft';
+import { draftToImportBody, validateImportDraft, validateImportForSave } from './importDraft';
 import { parseExportCsv, parseExportJson, parseExportXml } from './importParse';
 
 function entry(
@@ -156,6 +156,19 @@ describe('parseExportXml', () => {
 });
 
 describe('parseExportJson', () => {
+  it('allows long names to be edited before saving an export', () => {
+    const game = { ...fullGame(), name: 'A'.repeat(81) };
+    const draft = parseExportJson(buildGameExportJson(game, 1));
+    expect(draft.name).toBe(game.name);
+    expect(validateImportForSave(draft)[0]).toMatch(/game name.*80/);
+    expect(() => draftToImportBody(draft)).toThrow(/game name.*80/);
+    draft.name = 'Friday night';
+    draft.players[0].name = 'B'.repeat(41);
+    expect(() => draftToImportBody(draft)).toThrow(/seat 1.*40/);
+    draft.players[0].name = 'B'.repeat(40);
+    expect(draftToImportBody(draft).name).toBe('Friday night');
+  });
+
   it('round-trips JSON export', () => {
     const json = buildGameExportJson(fullGame(), 1);
     const draft = parseExportJson(json);

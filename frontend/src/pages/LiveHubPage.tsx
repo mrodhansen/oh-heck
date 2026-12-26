@@ -1,359 +1,207 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowRight, DoorOpen, Plus, UserRound, UsersRound, WifiOff } from 'lucide-react';
 import { toUserMessage } from '../api/errors';
-import { liveApi } from '../live/api';
+import { accountPlayerName } from '../auth';
+import { MAX_PLAYER_NAME_LENGTH } from '../offline/rules';
+import { liveApi, type LiveCreateResult } from '../live/api';
 import { saveLiveAuth } from '../live/session';
-import type { LiveGoneSeat, LiveLookup } from '../live/types';
-import { accountDisplayName } from '../auth';
+import type { LiveLookup } from '../live/types';
 import { useAuth } from '../useAuth';
 import { useApiStatus, useOnline } from '../useOnline';
 import {
-  actionBar,
-  banner,
-  btnClass,
-  card,
-  cn,
-  codeInput,
-  empty,
-  field,
-  lede,
-  modeCard,
-  modeCardMeta,
-  modeCardTitle,
-  pageFit,
-  pageFitBody,
-  pageFitHeader,
-  pageTitle,
-  row,
-  stack,
+  ActionTile, Button, card, cn, EmptyState, Page, PageLoading, SectionHeading,
+  stack, TextField,
 } from '../ui';
 
-export function LiveHubPage() {
-  const nav = useNavigate();
+const roomForm = cn(card, stack, '@container phone-land:py-2');
+
+export default function LiveHubPage() {
+  const navigate = useNavigate();
   const online = useOnline();
-  const apiStatus = useApiStatus();
+  const ready = useApiStatus() === 'ready';
   const { user } = useAuth();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const invite = params.get('code');
   const [code, setCode] = useState('');
-  const [createName, setCreateName] = useState('');
-  const [joinName, setJoinName] = useState('');
+  const [hostName, setHostName] = useState<string | null>(null);
+  const [guestName, setGuestName] = useState<string | null>(null);
   const [lookup, setLookup] = useState<LiveLookup | null>(null);
-  const [step, setStep] = useState<'hub' | 'name' | 'claim'>('hub');
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<'create' | 'join' | 'claim' | null>(null);
+  const busy = pending !== null;
+  const display = user ? accountPlayerName(user) : '';
+  const host = hostName ?? display;
+  const guest = guestName ?? display;
 
   useEffect(() => {
-    if (!user) return;
-    const display = accountDisplayName(user);
-    if (!display) return;
-    setCreateName((n) => n || display);
-    setJoinName((n) => n || display);
-  }, [user]);
-
-  const apiReady = apiStatus === 'ready';
-
-  useEffect(() => {
-    if (!apiReady) return;
-    const q = params.get('code');
-    if (!q) return;
-    setCode(q.replace(/\D/g, '').slice(0, 4));
-    let alive = true;
-    liveApi
-      .lookup(q)
-      .then((res) => {
-        if (!alive) return;
-        applyLookup(res);
-      })
-      .catch((err: unknown) => {
-        if (alive) setError(toUserMessage(err, 'Could not find that game'));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [params, apiReady]);
-
-  if (!online) {
-    return <Navigate to="/" replace />;
-  }
-
-  if (!apiReady) {
-    return (
-      <div className={pageFit}>
-        <div className={pageFitHeader}>
-          <h2 className={pageTitle}>Play</h2>
-        </div>
-        <div className={pageFitBody}>
-          <p className={lede}>Waking server… live play will unlock when it is up.</p>
-        </div>
-        <div className={actionBar}>
-          <Link to="/" className={btnClass({ kind: 'primary', block: true })}>
-            Back
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  function applyLookup(res: LiveLookup) {
-    setLookup(res);
-    setCode(res.code);
-    if (res.status === 'PLAYING') {
-      setStep('claim');
-    } else {
-      setStep('name');
-    }
-  }
-
-  async function onJoinCode(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    const trimmed = code.trim();
-    if (!trimmed) {
-      setError('Enter a game code');
+    setLookup(null);
+    if (!ready || !invite) return;
+    if (!/^\d{4}$/.test(invite)) {
+      setParams({}, { replace: true });
+      setError('Enter the four-digit game code.');
       return;
     }
-    setBusy(true);
-    try {
-      const res = await liveApi.lookup(trimmed);
-      applyLookup(res);
-    } catch (err) {
-      setError(toUserMessage(err, 'Invalid code'));
-    } finally {
-      setBusy(false);
-    }
-  }
+    let alive = true;
+    setCode(invite);
+    liveApi.lookup(invite).then((result) => {
+      if (!alive) return;
+      setError(null);
+      setLookup(result);
+    }).catch((e: unknown) => {
+      if (!alive) return;
+      setError(toUserMessage(e, 'Could not find that game'));
+      setParams({}, { replace: true });
+    });
+    return () => { alive = false; };
+  }, [invite, ready, setParams, lookupAttempt]);
 
-  async function onJoinWithName(e: FormEvent) {
-    e.preventDefault();
+  async function enter(action: 'create' | 'join' | 'claim', request: () => Promise<LiveCreateResult>) {
+    if (busy) return;
     setError(null);
-    setBusy(true);
+    setPending(action);
     try {
-      const res = await liveApi.join(code.trim(), joinName.trim());
+      const result = await request();
       saveLiveAuth({
-        sessionId: res.id,
-        playerId: res.playerId,
-        token: res.token,
-        name: res.me.name,
-        code: res.code,
+        sessionId: result.id,
+        playerId: result.playerId,
+        token: result.token,
+        name: result.me.name,
+        code: result.code,
       });
-      nav(`/live/${res.id}`);
-    } catch (err) {
-      setError(toUserMessage(err, 'Could not join'));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function onClaim(seat: LiveGoneSeat) {
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await liveApi.claim(code.trim(), seat.id);
-      saveLiveAuth({
-        sessionId: res.id,
-        playerId: res.playerId,
-        token: res.token,
-        name: res.me.name,
-        code: res.code,
-      });
-      nav(`/live/${res.id}`);
-    } catch (err) {
-      setError(toUserMessage(err, 'Could not claim seat'));
-      try {
-        const res = await liveApi.lookup(code.trim());
-        applyLookup(res);
-      } catch {
-        /* keep error */
+      navigate(`/live/${result.id}`, { replace: true });
+    } catch (e) {
+      setError(toUserMessage(e, action === 'create' ? 'Could not create game' : 'Could not join game'));
+      if (action === 'claim') {
+        // A different player may already have taken this seat.
+        try {
+          setLookup(await liveApi.lookup(code));
+        } catch (refreshError) {
+          setError(toUserMessage(refreshError, 'Could not refresh open seats'));
+          setParams({}, { replace: true });
+        }
       }
     } finally {
-      setBusy(false);
-    }
-  }
-
-  async function onCreate(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    const name = (user ? accountDisplayName(user) : createName).trim();
-    if (!name) {
-      setError('Enter your name');
-      return;
-    }
-    setBusy(true);
-    try {
-      const res = await liveApi.create(name);
-      saveLiveAuth({
-        sessionId: res.id,
-        playerId: res.playerId,
-        token: res.token,
-        name: res.me.name,
-        code: res.code,
-      });
-      nav(`/live/${res.id}`);
-    } catch (err) {
-      setError(toUserMessage(err, 'Could not create game'));
-    } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   function backToHub() {
-    setStep('hub');
-    setLookup(null);
+    if (busy) return;
     setError(null);
+    setParams({}, { replace: true });
   }
 
-  if (step === 'claim' && lookup) {
+  if (!online || !ready || (invite && lookup?.code !== invite)) {
     return (
-      <div className={pageFit}>
-        <div className={pageFitHeader}>
-          <h2 className={pageTitle}>Take a seat</h2>
-          <p className={lede}>
-            Game <strong>{lookup.code}</strong> is in progress. Choose a player
-            who left.
-          </p>
-        </div>
-        <div className={cn(pageFitBody, stack)}>
-          {error && <div className={banner}>{error}</div>}
-          {lookup.gonePlayers.length === 0 ? (
-            <div className={empty}>No open seats right now.</div>
-          ) : (
-            <div className={stack}>
-              {lookup.gonePlayers.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={cn(modeCard, 'cursor-pointer disabled:cursor-not-allowed disabled:opacity-40')}
-                  disabled={busy}
-                  onClick={() => onClaim(p)}
-                >
-                  <span className={modeCardTitle}>{p.name}</span>
-                  <span className={modeCardMeta}>
-                    {p.isHost ? 'Host · ' : ''}
-                    Gone — tap to play as them
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-          <button type="button" className={btnClass({ kind: 'ghost' })} onClick={backToHub}>
-            Back
-          </button>
-        </div>
-      </div>
+      <Page title="Play online" back={invite ? backToHub : '/'}>
+        {!online ? <EmptyState icon={WifiOff}>Connect to the internet to play online.</EmptyState>
+          : !ready ? <PageLoading key="connecting" label="Connecting…" />
+            : <PageLoading key={invite} label="Finding game…" onRetry={() => setLookupAttempt((n) => n + 1)} />}
+      </Page>
     );
   }
 
-  if (step === 'name') {
+  if (lookup && invite) {
+    const claiming = lookup.status === 'PLAYING';
     return (
-      <div className={pageFit}>
-        <div className={pageFitHeader}>
-          <h2 className={pageTitle}>Your name</h2>
-          <p className={lede}>
-            Joining game <strong>{code.trim()}</strong>
-            {user
-              ? ' — pre-filled from your account. You can change it.'
-              : ''}
-          </p>
-        </div>
-        <form className={cn(pageFitBody, stack)} onSubmit={onJoinWithName}>
-          {error && <div className={banner}>{error}</div>}
-          <label className={field}>
-            Name
-            <input
-              type="text"
-              value={joinName}
-              onChange={(e) => setJoinName(e.target.value)}
-              maxLength={40}
-              autoFocus
+      <Page
+        title={claiming ? 'Take a seat' : 'Join game'}
+        subtitle={`Game ${lookup.code} · ${lookup.presentCount}/${lookup.maxPlayers} players`}
+        width="narrow"
+        back={backToHub}
+        error={error}
+      >
+        {claiming ? (
+          <>
+            {!lookup.gonePlayers.length && <EmptyState icon={UsersRound}>No open seats.</EmptyState>}
+            {lookup.gonePlayers.map((player) => (
+              <ActionTile
+                key={player.id}
+                title={player.name}
+                description={player.isHost ? 'Play as host' : 'Take this seat'}
+                icon={UserRound}
+                disabled={busy}
+                onClick={() => enter('claim', () => liveApi.claim(lookup.code, player.id))}
+              />
+            ))}
+          </>
+        ) : (
+          <form className={cn(card, stack, 'shrink-0')} onSubmit={(e) => {
+            e.preventDefault();
+            void enter('join', () => liveApi.join(lookup.code, guest.trim()));
+          }}>
+            <TextField
+              label="Your name"
+              value={guest}
+              onChange={(e) => {
+                setGuestName(e.target.value);
+                setError(null);
+              }}
+              maxLength={MAX_PLAYER_NAME_LENGTH}
               autoComplete="nickname"
-              placeholder="Enter name"
+              placeholder="Player name"
+              autoFocus
+              required
             />
-          </label>
-          <div className={cn(row, 'gap-2')}>
-            <button type="button" className={btnClass({ kind: 'ghost' })} onClick={backToHub}>
-              Back
-            </button>
-            <button
-              type="submit"
-              className={cn(btnClass({ kind: 'primary' }), 'flex-1')}
-              disabled={busy || !joinName.trim()}
-            >
-              {busy ? 'Joining…' : 'Join'}
-            </button>
-          </div>
-        </form>
-      </div>
+            <Button type="submit" kind="primary" disabled={busy || !guest.trim()}>
+              {busy ? 'Joining…' : 'Join game'} <ArrowRight size={18} aria-hidden />
+            </Button>
+          </form>
+        )}
+      </Page>
     );
   }
 
   return (
-    <div className={pageFit}>
-      <div className={pageFitHeader}>
-        <h2 className={pageTitle}>Live game</h2>
-      </div>
-      <div className={cn(pageFitBody, stack)}>
-        {error && <div className={banner}>{error}</div>}
-
-        <form className={cn(card, stack)} onSubmit={onJoinCode}>
-          <label className={field}>
-            Join Game
-            <input
-              type="number"
-              className={codeInput}
-              value={code}
-              onChange={(e) =>
-                setCode(e.target.value.replace(/\D/g, '').slice(0, 4))
-              }
-              onWheel={(e) => e.currentTarget.blur()}
-              min={1000}
-              max={9999}
-              step={1}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              placeholder="4821"
-            />
-          </label>
-          <button
-            type="submit"
-            className={btnClass({ kind: 'primary' })}
-            disabled={busy || code.trim().length < 4}
-          >
-            Join
-          </button>
+    <Page title="Play online" back="/" width="wide" error={error}>
+      <div className="grid shrink-0 gap-4 tablet:grid-cols-2 desktop:gap-6 phone-land:grid-cols-2 phone-land:gap-3">
+        <form className={roomForm} onSubmit={(e) => {
+          e.preventDefault();
+          setError(null);
+          setParams({ code });
+        }}>
+          <SectionHeading icon={DoorOpen}>Join a game</SectionHeading>
+          <TextField
+            label="Game code"
+            value={code}
+            onChange={(e) => {
+              setCode(e.target.value.replace(/\D/g, '').slice(0, 4));
+              setError(null);
+            }}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            placeholder="4 digits"
+            className="tabular-nums"
+            required
+          />
+          <Button type="submit" kind="primary" disabled={busy || code.length !== 4}>
+            Continue <ArrowRight size={18} aria-hidden className="@max-tile-icon:hidden" />
+          </Button>
         </form>
-
-        <div className="text-center text-meta lowercase text-muted">or</div>
-
-        <form className={cn(card, stack)} onSubmit={onCreate}>
-          <label className={field}>
-            Create a new game
-            {user ? null : (
-              <input
-                type="text"
-                value={createName}
-                onChange={(e) => setCreateName(e.target.value)}
-                maxLength={40}
-                autoComplete="nickname"
-                placeholder="Host name"
-              />
-            )}
-          </label>
-          <button
-            type="submit"
-            className={btnClass({ kind: 'primary' })}
-            disabled={
-              busy || !(user ? accountDisplayName(user) : createName).trim()
-            }
-          >
-            {busy ? 'Creating…' : 'Create new game'}
-          </button>
+        <form className={roomForm} onSubmit={(e) => {
+          e.preventDefault();
+          void enter('create', () => liveApi.create(host.trim()));
+        }}>
+          <SectionHeading icon={UsersRound}>Host a game</SectionHeading>
+          <TextField
+            label="Your name"
+            value={host}
+            onChange={(e) => {
+              setHostName(e.target.value);
+              setError(null);
+            }}
+            maxLength={MAX_PLAYER_NAME_LENGTH}
+            autoComplete="nickname"
+            placeholder="Host name"
+            required
+          />
+          <Button type="submit" kind="primary" disabled={busy || !host.trim()}>
+            <Plus size={18} aria-hidden className="@max-tile-icon:hidden" /> {pending === 'create' ? 'Creating…' : 'Create game'}
+          </Button>
         </form>
       </div>
-      <div className={actionBar}>
-        <Link to="/" className={btnClass({ kind: 'primary', block: true })}>
-          Back
-        </Link>
-      </div>
-    </div>
+    </Page>
   );
 }

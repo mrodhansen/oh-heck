@@ -1,289 +1,238 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { ArrowRight, Plus, UsersRound, X } from 'lucide-react';
 import { api } from '../api';
 import { toUserMessage } from '../api/errors';
-import { accountDisplayName } from '../auth';
+import { accountPlayerName } from '../auth';
+import { MAX_GAME_NAME_LENGTH, MAX_PLAYER_NAME_LENGTH } from '../offline/rules';
 import { useAuth } from '../useAuth';
 import { SuperScorerToggle } from '../components/SuperScorerToggle';
 import { DealerSeatList } from '../components/DealerSeatList';
+import { emptySeat, MAX_PLAYERS, MIN_PLAYERS, prepareSeats, startingPlayers } from './gameSetup';
 import {
-  actionBar,
-  banner,
-  btnClass,
-  card,
-  cn,
-  field,
-  hint,
-  lede,
-  pageFit,
-  pageFitBody,
-  pageFitHeader,
-  pageTitle,
-  sectionTitle,
-  stackSm,
+  Button, cn, hint, IconButton, Notice, pageFit, PageHeader,
+  Panel, stackSm, TextField,
 } from '../ui';
 
-const MIN = 2;
-const MAX = 7;
+const INITIAL_PLAYERS = 4;
 
 type Step = 'names' | 'dealer';
 
-export function NewGamePage() {
+export default function NewGamePage() {
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const fromHistory = state?.from === 'history';
   const { user } = useAuth();
   const [step, setStep] = useState<Step>('names');
-  const [names, setNames] = useState<string[]>(() => Array.from({ length: MAX }, () => ''));
-  const [selfSlot, setSelfSlot] = useState<number | null>(null);
+  const [seats, setSeats] = useState(() => Array.from({ length: INITIAL_PLAYERS }, emptySeat));
+  const form = useRef<HTMLFormElement>(null);
+  const nameFields = useRef<(HTMLInputElement | null)[]>([]);
+  const editedNames = useRef(false);
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const [gameName, setGameName] = useState('');
-  const [dealerIndex, setDealerIndex] = useState(0);
   const [superScorer, setSuperScorer] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!user) return;
-    const display = accountDisplayName(user);
+    if (!user || editedNames.current) return;
+    const display = accountPlayerName(user);
     if (!display) return;
-    setNames((prev) => {
-      if (prev.some((n) => n.trim())) return prev;
-      return prev.map((n, i) => (i === 0 ? display : n));
-    });
-    setSelfSlot((s) => (s == null ? 0 : s));
+    setSeats((prev) => prev.map((seat, i) => i === 0 ? { ...seat, name: display, userId: user.id } : seat));
   }, [user]);
 
-  const cleaned = names.map((n) => n.trim()).filter(Boolean);
+  useEffect(() => {
+    if (focusIndex === null) return;
+    nameFields.current[focusIndex]?.focus();
+    setFocusIndex(null);
+  }, [focusIndex]);
 
-  function setName(i: number, value: string) {
-    setNames((prev) => prev.map((n, idx) => (idx === i ? value : n)));
+  useEffect(() => {
+    const setup = form.current;
+    if (!setup) return;
+    // Rotation changes which panel scrolls. Keep the dealer in sight even
+    // after a tap outside the list, giving keyboard focus priority.
+    const observer = new ResizeObserver(() => {
+      const focused = setup.querySelector(':focus');
+      const dealer = setup.querySelector('input[name="dealer"]:checked');
+      if (dealer !== focused) dealer?.scrollIntoView({ block: 'nearest' });
+      focused?.scrollIntoView({ block: 'nearest' });
+    });
+    observer.observe(setup);
+    return () => observer.disconnect();
+  }, []);
+
+  function setName(i: number, name: string) {
+    editedNames.current = true;
+    setError(null);
+    setSeats((prev) => prev.map((seat, idx) => idx === i ? { ...seat, name } : seat));
   }
 
   function addPlayer() {
-    if (names.length >= MAX) return;
-    setNames((prev) => [...prev, '']);
+    if (seats.length >= MAX_PLAYERS) return;
+    setFocusIndex(seats.length);
+    setSeats((prev) => [...prev, emptySeat()]);
   }
 
   function removePlayer(i: number) {
-    if (names.length <= MIN) return;
-    setNames((prev) => prev.filter((_, idx) => idx !== i));
-    setSelfSlot((s) => {
-      if (s == null) return s;
-      if (s === i) return null;
-      return s > i ? s - 1 : s;
-    });
+    if (seats.length <= MIN_PLAYERS) return;
+    editedNames.current = true;
+    setError(null);
+    setSeats((prev) => prev.filter((_, idx) => idx !== i));
   }
 
-  function goToDealer(e: FormEvent) {
-    e.preventDefault();
+  function goToDealer() {
+    const result = prepareSeats(seats);
+    if ('error' in result) {
+      setError(result.error);
+      return;
+    }
     setError(null);
-    if (cleaned.length < MIN || cleaned.length > MAX) {
-      setError(`Need ${MIN}–${MAX} named players`);
-      return;
-    }
-    if (new Set(cleaned.map((n) => n.toLowerCase())).size !== cleaned.length) {
-      setError('Names must be unique');
-      return;
-    }
-    const seated = names.map((n) => n.trim()).filter(Boolean);
-    const selfName =
-      selfSlot != null && names[selfSlot]?.trim()
-        ? names[selfSlot].trim()
-        : null;
-    setNames(seated);
-    setSelfSlot(selfName ? seated.indexOf(selfName) : null);
-    setDealerIndex(seated.length - 1);
+    setSeats(result.seats);
     setStep('dealer');
   }
 
+  function chooseDealer(index: number) {
+    setSeats((prev) => prev.map((seat, i) => ({ ...seat, dealer: i === index })));
+  }
+
   function movePlayer(from: number, to: number) {
-    if (from === to || from < 0 || to < 0) return;
-    setNames((prev) => {
-      if (from >= prev.length || to >= prev.length) return prev;
-      const next = [...prev];
-      const [item] = next.splice(from, 1);
-      if (item === undefined) return prev;
-      next.splice(to, 0, item);
-      return next;
-    });
-    setSelfSlot((s) => shiftIndex(s, from, to));
-    setDealerIndex((d) => shiftIndex(d, from, to) ?? d);
+    if (from === to || !seats[from] || !seats[to]) return;
+    const next = [...seats];
+    const [seat] = next.splice(from, 1);
+    next.splice(to, 0, seat);
+    setSeats(next);
   }
 
   async function startGame() {
     setError(null);
     setSaving(true);
     try {
-      const seated = names
-        .map((n, i) => ({
-          name: n.trim(),
-          userId:
-            user && selfSlot === i && n.trim() ? user.id : null,
-        }))
-        .filter((p) => p.name);
-      const rotated = [
-        ...seated.slice(dealerIndex + 1),
-        ...seated.slice(0, dealerIndex + 1),
-      ];
-      const playerUserIds = rotated.map((p) => p.userId);
+      const { names, playerUserIds } = startingPlayers(seats, user?.id);
       const game = await api.createGame(
-        rotated.map((p) => p.name),
+        names,
         gameName.trim() || undefined,
         {
-          ...(playerUserIds.some((id) => id) ? { playerUserIds } : {}),
+          playerUserIds,
           ...(superScorer ? { superScorer: true } : {}),
         },
       );
-      navigate(`/games/${game.id}`);
+      navigate(`/games/${game.id}`, { state: { from: fromHistory ? 'history' : 'home' } });
     } catch (err) {
       setError(toUserMessage(err, 'Failed to create game'));
       setSaving(false);
     }
   }
 
-  if (step === 'dealer') {
-    return (
-      <div className={pageFit}>
-        <div className={pageFitHeader}>
-          <h2 className={pageTitle}>Who deals first?</h2>
-          <p className={lede}>
-            Tap the round-1 dealer. Drag players so they match sitting order.
-          </p>
-        </div>
-
-        {error && <div className={cn(banner, 'shrink-0')}>{error}</div>}
-
-        <div className={pageFitBody}>
-          <DealerSeatList
-            names={cleaned}
-            dealerIndex={dealerIndex}
-            onDealer={setDealerIndex}
-            onReorder={movePlayer}
-          />
-
-          <SuperScorerToggle
-            on={superScorer}
-            onToggle={() => setSuperScorer((v) => !v)}
-          />
-        </div>
-
-        <div className={actionBar}>
-          <button
-            type="button"
-            className={btnClass({ kind: 'ghost' })}
-            disabled={saving}
-            onClick={() => {
-              setError(null);
-              setStep('names');
-            }}
-          >
-            Back
-          </button>
-          <button
-            type="button"
-            className={cn(btnClass({ kind: 'primary' }), 'h-12 min-w-0 flex-1')}
-            disabled={saving}
-            onClick={startGame}
-          >
-            {saving ? 'Starting…' : 'Start game'}
-          </button>
-        </div>
-      </div>
-    );
+  function editNames() {
+    if (saving) return;
+    setError(null);
+    setStep('names');
   }
 
+  const enteringNames = step === 'names';
   return (
-    <form className={pageFit} onSubmit={goToDealer}>
-      <div className={pageFitHeader}>
-        <h2 className={pageTitle}>New game</h2>
-      </div>
-
-      {error && <div className={cn(banner, 'shrink-0')}>{error}</div>}
-
-      <div className={pageFitBody}>
-        <div className={cn(card, stackSm)}>
-          <label className={field}>
-            Game name
-            <input
-              type="text"
-              value={gameName}
-              onChange={(e) => setGameName(e.target.value)}
-              placeholder="Optional"
-              maxLength={80}
-            />
-          </label>
-
-          <h3 className={cn(sectionTitle, 'mt-1')}>
-            Players
-          </h3>
-          {user ? (
-            <p className={cn(hint, 'mb-1')}>
-              Your seat is pre-filled — you can change the name; your account
-              still links to that seat.
-            </p>
-          ) : null}
-
-          <div className={stackSm}>
-            {names.map((name, i) => (
-              <div key={i} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  className="min-w-0 flex-1"
-                  value={name}
-                  onChange={(e) => setName(i, e.target.value)}
-                  placeholder="Name"
-                  maxLength={40}
-                  aria-label={`Player ${i + 1}`}
+    <form
+      ref={form}
+      className={cn(pageFit, '@container max-w-4xl')}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (enteringNames) goToDealer();
+        else if (!saving) void startGame();
+      }}
+    >
+      <PageHeader
+        title={enteringNames ? 'New game' : 'First dealer'}
+        back={enteringNames ? (fromHistory ? '/play/single' : '/') : editNames}
+        actions={<span className="shrink-0 text-meta font-medium text-muted">Step {enteringNames ? 1 : 2} of 2</span>}
+      />
+      {error && <Notice>{error}</Notice>}
+      <div
+        key={step}
+        onFocus={(event) => event.target.scrollIntoView({ block: 'nearest' })}
+        className={cn(
+          'flex min-h-0 flex-1 grid-cols-wide-left grid-rows-setup flex-col gap-3 overflow-y-auto overscroll-contain p-1 tablet:grid tablet:gap-x-5 tablet:gap-y-4 desktop:gap-x-7 phone-land:@xs:grid',
+          !enteringNames && '@max-lg:grid-cols-2',
+        )}
+      >
+        <div className="-m-1 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain scroll-py-1 p-1 tablet:contents phone-land:@xs:contents">
+          <div className="row-span-2 -m-1 min-w-0 shrink-0 overflow-y-auto scroll-py-1 p-1">
+            {enteringNames ? (
+              <Panel
+                title="Players"
+                icon={UsersRound}
+                className="@container max-tablet:gap-3"
+                action={seats.length < MAX_PLAYERS && (
+                  <Button kind="ghost" size="sm" title="Add player" onClick={addPlayer}>
+                    <Plus size={17} aria-hidden /><span className="@max-3xs:sr-only">Add player</span>
+                  </Button>
+                )}
+              >
+                <div className="flex min-w-0 flex-col gap-2 tablet:gap-2.5 phone-land:gap-1.5">
+                  {seats.map(({ name, userId }, i) => {
+                    const isSelf = user && userId === user.id;
+                    return (
+                      <div key={i} className="flex items-center gap-1">
+                        <TextField
+                          ref={(input) => { nameFields.current[i] = input; }}
+                          type="text"
+                          className="flex-1 max-tablet:h-tap @max-3xs:px-2"
+                          value={name}
+                          onChange={(e) => setName(i, e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.nativeEvent.isComposing && i + 1 < seats.length && name.trim()) {
+                              e.preventDefault();
+                              nameFields.current[i + 1]?.focus();
+                            }
+                          }}
+                          placeholder={`Player ${i + 1}`}
+                          maxLength={MAX_PLAYER_NAME_LENGTH}
+                          aria-label={`Player ${i + 1}`}
+                          aria-describedby={isSelf ? 'self-label' : undefined}
+                          autoComplete="off"
+                        />
+                        {isSelf && <span id="self-label" className="px-1 text-meta font-semibold text-accent @max-3xs:px-0 @max-3xs:text-kicker">You</span>}
+                        {seats.length > MIN_PLAYERS && (
+                          <IconButton icon={X} plain label={`Remove player ${i + 1}`} onClick={() => removePlayer(i)} />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </Panel>
+            ) : (
+              <div className={stackSm}>
+                <p className={hint}>Drag to reorder seats.</p>
+                <DealerSeatList
+                  names={seats.map((seat) => seat.name)}
+                  dealerIndex={seats.findIndex((seat) => seat.dealer)}
+                  onDealer={chooseDealer}
+                  onReorder={movePlayer}
+                  disabled={saving}
                 />
-                <button
-                  type="button"
-                  className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-btn border border-line-strong bg-surface text-xl leading-none text-grey-600 enabled:active:bg-sand-200 disabled:cursor-not-allowed disabled:opacity-35"
-                  onClick={() => removePlayer(i)}
-                  disabled={names.length <= MIN}
-                  aria-label="Remove player"
-                >
-                  <span aria-hidden>×</span>
-                </button>
               </div>
-            ))}
+            )}
           </div>
-
-          <button
-            type="button"
-            className={btnClass()}
-            onClick={addPlayer}
-            disabled={names.length >= MAX}
-          >
-            Add player
-          </button>
+          <Panel className="phone-land:@max-sm:px-2 phone-land:@max-sm:text-label">
+            {enteringNames ? (
+              <TextField
+                type="text"
+                label="Game name"
+                value={gameName}
+                onChange={(e) => setGameName(e.target.value)}
+                placeholder="Optional"
+                maxLength={MAX_GAME_NAME_LENGTH}
+              />
+            ) : (
+              <SuperScorerToggle on={superScorer} onToggle={setSuperScorer} disabled={saving} />
+            )}
+          </Panel>
         </div>
-      </div>
-
-      <div className={actionBar}>
-        <button
-          type="button"
-          className={btnClass({ kind: 'ghost' })}
-          onClick={() => navigate('/play/single')}
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          className={cn(btnClass({ kind: 'primary' }), 'h-12 min-w-0 flex-1')}
-        >
-          Next
-        </button>
+        <Button type="submit" kind="primary" block disabled={saving}>
+          {enteringNames ? 'Next' : saving ? 'Starting…' : 'Start game'}
+          {!saving && <ArrowRight size={18} aria-hidden className="phone-land:@max-sm:hidden" />}
+        </Button>
       </div>
     </form>
   );
-}
-
-function shiftIndex(
-  current: number | null,
-  from: number,
-  to: number,
-): number | null {
-  if (current == null) return current;
-  if (current === from) return to;
-  if (from < current && to >= current) return current - 1;
-  if (from > current && to <= current) return current + 1;
-  return current;
 }

@@ -83,6 +83,13 @@ describe('tvGameStatus', () => {
     );
   });
 
+  it('labels the single-card round', () => {
+    expect(tvGameStatus(game({
+      currentRound: 7,
+      rounds: [round({ id: 'r7', number: 7, handSize: 1 })],
+    }))).toBe('Round 7 · 1 card · Bidding');
+  });
+
   it('labels a finished game', () => {
     expect(
       tvGameStatus(
@@ -103,6 +110,12 @@ describe('tvGameStatus', () => {
 });
 
 describe('tvBoardFingerprint', () => {
+  it('refreshes column headings when a player name changes', () => {
+    const original = game();
+    const renamed = original.players.map((p) => ({ ...p, name: `${p.name} Smith` }));
+    expect(tvBoardFingerprint(game({ players: renamed }))).not.toBe(tvBoardFingerprint(original));
+  });
+
   it('changes when a total changes', () => {
     const a = tvBoardFingerprint(game());
     const b = tvBoardFingerprint(

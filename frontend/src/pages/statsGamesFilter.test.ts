@@ -1,6 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import type { StatsGame } from '../api';
-import { filterStatsGames, gameListDateKey } from './statsGamesFilter';
+import { emptyGameSearch, filterStatsGames, gameListDateKey, savedGameSearch } from './statsGamesFilter';
+
+describe('Returning from a scoreboard', () => {
+  it('restores the player list, date filters, search term and results page together', () => {
+    const state = {
+      showAll: true,
+      search: { name: 'Friday', from: '2026-05-20', to: '2026-06-05', expanded: false, page: 2 },
+    };
+    expect(savedGameSearch(state)).toEqual(state);
+  });
+
+  it('opens a fresh view for unrelated or incomplete history entries', () => {
+    expect(savedGameSearch(null)).toBeNull();
+    expect(savedGameSearch({ from: 'account' })).toBeNull();
+    expect(savedGameSearch({ search: { name: 'Friday' }, showAll: true })).toBeNull();
+    expect(savedGameSearch({ search: emptyGameSearch, showAll: 'no' })).toBeNull();
+  });
+
+  it('rejects a page number that cannot be used for pagination', () => {
+    for (const page of [0, -1, 1.5, NaN, '2']) {
+      expect(savedGameSearch({ showAll: false, search: { ...emptyGameSearch, page } })).toBeNull();
+    }
+  });
+});
 
 function game(partial: Partial<StatsGame> & Pick<StatsGame, 'id'>): StatsGame {
   return {

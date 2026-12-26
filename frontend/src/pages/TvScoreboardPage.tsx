@@ -1,23 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, GameDetail } from '../api';
+import type { GameDetail } from '../api';
 import { toUserMessage } from '../api/errors';
 import { tvBoardFingerprint } from '../cast/tvStatus';
 import { BlockedScreen } from '../components/BlockedScreen';
 import { Scoreboard } from '../components/Scoreboard';
 import { TvFit } from '../components/TvFit';
 import { getCachedGame } from '../offline/db';
-import { onSyncChange } from '../offline/sync';
-import { useSocketRoom } from '../useSocketRoom';
+import { useGameData } from './useSyncedData';
 import {
-  banner,
+  Notice,
   card,
   cn,
   placeTone,
-  score,
   scoreNeg,
   scorePos,
-  sectionTitle,
   tvBody,
   tvPlace,
   tvScreen,
@@ -30,74 +27,36 @@ import {
 
 export function TvScoreboardPage() {
   const { id } = useParams<{ id: string }>();
-  const [game, setGame] = useState<GameDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const fingerprintRef = useRef<string | null>(null);
-
-  const applyGame = useCallback((next: GameDetail) => {
-    const fp = tvBoardFingerprint(next);
-    if (fingerprintRef.current === fp) return;
-    fingerprintRef.current = fp;
-    setGame(next);
-    setError(null);
-  }, []);
-
-  const load = useCallback(async () => {
-    if (!id) return;
-    const data = await api.getGame(id);
-    applyGame(data);
-  }, [id, applyGame]);
+  const { data: game, error, refresh, update } = useGameData(id);
+  const [cacheError, setCacheError] = useState<string | null>(null);
+  const fingerprint = game && tvBoardFingerprint(game);
 
   useEffect(() => {
+    if (!id) return;
     let alive = true;
-    setLoading(true);
-    load()
-      .catch((e: unknown) => {
-        if (alive) setError(toUserMessage(e, 'Could not load scoreboard'));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [load]);
-
-  useSocketRoom(id ? `game:${id}` : null, 'game:update', () => {
-    void load().catch((e: unknown) =>
-      setError(toUserMessage(e, 'Could not refresh scoreboard')),
-    );
-  });
-
-  useEffect(
-    () =>
-      onSyncChange(() => {
-        void load().catch(() => undefined);
-      }),
-    [load],
-  );
-
-  useEffect(() => {
-    if (!id) return;
+    // A second window can be scoring locally while both windows are offline.
     const tick = () => {
       void getCachedGame<GameDetail>(id).then((cached) => {
-        if (cached) applyGame(cached);
+        if (!alive) return;
+        setCacheError(null);
+        if (cached && tvBoardFingerprint(cached) !== fingerprint) update(cached);
+      }).catch((e: unknown) => {
+        if (alive) setCacheError(toUserMessage(e, 'Could not read local scores'));
       });
     };
     const interval = window.setInterval(tick, 1500);
     const onVis = () => {
       if (document.visibilityState === 'visible') {
-        tick();
-        void load().catch(() => undefined);
+        void refresh();
       }
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
+      alive = false;
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [id, applyGame, load]);
+  }, [id, fingerprint, refresh, update]);
 
   useEffect(() => {
     const wake = navigator.wakeLock;
@@ -130,29 +89,25 @@ export function TvScoreboardPage() {
     return [...game.standings].sort((a, b) => a.place - b.place);
   }, [game]);
 
-  if (loading && !game) {
-    return <BlockedScreen title="Scoreboard" backTo="/" loading />;
-  }
-  if (!game && error) {
-    return <BlockedScreen title="Scoreboard" backTo="/" message={error} />;
-  }
-  if (!game) {
+  if (!game || fingerprint === null) {
     return (
       <BlockedScreen
         title="Scoreboard"
         backTo="/"
-        message="Game not found"
+        loading={!error}
+        message={error}
+        onRetry={refresh}
       />
     );
   }
 
   return (
     <div className={tvScreen}>
-      {error ? <div className={cn(banner, 'shrink-0')}>{error}</div> : null}
-      <TvFit layoutKey={tvBoardFingerprint(game)}>
+      {(error || cacheError) && <Notice>{error || cacheError}</Notice>}
+      <TvFit layoutKey={fingerprint}>
         <div className={cn('tv-body', tvBody)}>
           <section className={cn(card, tvStandings)}>
-            <h3 className={cn(sectionTitle, 'mb-2 shrink-0 text-mode')}>Leaders</h3>
+            <h1 className="mb-3 shrink-0 font-display text-2xl tracking-tight">Standings</h1>
             <div className={tvStandingList}>
               {standings.map((s) => (
                 <div key={s.playerId} className={tvStandingRow(s.place)}>
@@ -169,8 +124,7 @@ export function TvScoreboardPage() {
                   </span>
                   <span
                     className={cn(
-                      score,
-                      'font-display text-3xl leading-none',
+                      'font-display text-3xl leading-none font-650 tabular-nums',
                       s.total >= 0 ? scorePos : scoreNeg,
                     )}
                   >
@@ -181,7 +135,7 @@ export function TvScoreboardPage() {
             </div>
           </section>
           <div className={cn('tv-table', tvTable)}>
-            <Scoreboard game={game} variant="tv" showStandings={false} />
+            <Scoreboard game={game} variant="tv" />
           </div>
         </div>
       </TvFit>

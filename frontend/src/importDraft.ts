@@ -13,6 +13,8 @@ import {
   bidOrderSeats,
   dealerSeat,
   getHandSize,
+  MAX_GAME_NAME_LENGTH,
+  MAX_PLAYER_NAME_LENGTH,
   newId,
   scoreRound,
   TOTAL_ROUNDS,
@@ -187,6 +189,20 @@ export function validateImportDraft(draft: ImportDraft): string[] {
   return errors;
 }
 
+// Long names in an export can be corrected on the review screen.
+export function validateImportForSave(draft: ImportDraft): string[] {
+  const errors = validateImportDraft(draft);
+  if (draft.name && draft.name.trim().length > MAX_GAME_NAME_LENGTH) {
+    errors.push(`Shorten the game name to ${MAX_GAME_NAME_LENGTH} characters.`);
+  }
+  for (const player of draft.players) {
+    if (player.name.trim().length > MAX_PLAYER_NAME_LENGTH) {
+      errors.push(`Shorten the name in seat ${player.seatIndex + 1} to ${MAX_PLAYER_NAME_LENGTH} characters.`);
+    }
+  }
+  return errors;
+}
+
 export type ImportGameBody = {
   name?: string;
   gameDate?: string;
@@ -201,7 +217,7 @@ export type ImportGameBody = {
 };
 
 export function draftToImportBody(draft: ImportDraft): ImportGameBody {
-  const errors = validateImportDraft(draft);
+  const errors = validateImportForSave(draft);
   if (errors.length) {
     throw new Error(errors[0]);
   }

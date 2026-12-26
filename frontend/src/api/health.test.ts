@@ -1,15 +1,64 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  getApiStatus,
   isHealthOkBody,
   isHoldingPage,
+  noteApiReady,
+  onApiStatusChange,
   probeHealth,
   resetApiStatusForTests,
+  startApiStatusWatcher,
+  type ApiStatus,
 } from './health';
 
 afterEach(() => {
   resetApiStatusForTests();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe('Connection status', () => {
+  function watch(online: boolean) {
+    vi.useFakeTimers();
+    const device = { onLine: online };
+    const events = new EventTarget();
+    const fetch = vi.fn(async () => Response.json({ ok: true }));
+    vi.stubGlobal('navigator', device);
+    vi.stubGlobal('window', events);
+    vi.stubGlobal('fetch', fetch);
+    const statuses: ApiStatus[] = [];
+    onApiStatusChange((status) => statuses.push(status));
+    startApiStatusWatcher();
+    return { device, events, fetch, statuses };
+  }
+
+  it('ignores cached successes offline and reconnects after a reload even if no online event fires', async () => {
+    const { device, fetch, statuses } = watch(false);
+    noteApiReady();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(getApiStatus()).toBe('offline');
+    expect(fetch).not.toHaveBeenCalled();
+
+    device.onLine = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(statuses).toEqual(['offline', 'waking', 'ready']);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores an old health check after disconnection and responds immediately to an online event', async () => {
+    const { device, events, fetch, statuses } = watch(true);
+    device.onLine = false;
+    events.dispatchEvent(new Event('offline'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getApiStatus()).toBe('offline');
+    device.onLine = true;
+    events.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses).toEqual(['waking', 'offline', 'waking', 'ready']);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('isHoldingPage', () => {

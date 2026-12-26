@@ -123,6 +123,11 @@ describe('toCastBoardMessage', () => {
     expect(() => assertCastMessageSize(toCastBoardMessage(game()))).not.toThrow();
   });
 
+  it('does not send the online room code to a TV', () => {
+    const live = game({ name: 'Live 5712', liveCode: '5712', playMode: 'ONLINE' });
+    expect(toCastBoardMessage(live).name).toBe('Online game');
+  });
+
   it('includes runningTotal across scored rounds and null for unscored rounds', () => {
     const baseEntry = {
       playerId: 'p0',

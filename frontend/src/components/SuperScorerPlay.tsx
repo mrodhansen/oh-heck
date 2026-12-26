@@ -1,22 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { ChevronRight } from 'lucide-react';
 import type { GameDetail, RoundDetail } from '../api';
-import { PlayingCard } from './PlayingCard';
-import { CardPicker } from './CardPicker';
-import { rankLabel, suitGlyph } from '../live/cards';
-import {
-  buildSuperPlay,
-  cardKey,
-  playsFromRound,
-} from '../offline/superPlay';
-import type { CardJson, Rank, Suit } from '../types/cards';
-import {
-  actionBar,
-  btnClass,
-  cn,
-  hint,
-  phaseDot,
-  playMiddle,
-} from '../ui';
+import { CardEntry } from './CardPicker';
+import { Pip } from './GameArt';
+import { rankLabel, suitName } from '../live/cards';
+import { buildSuperPlay, playsFromRound } from '../offline/superPlay';
+import type { CardJson } from '../types/cards';
+import { cn, hint, panel, Panel, turnLayout } from '../ui';
+import { useActivePlayer } from './useActivePlayer';
 
 type Props = {
   game: GameDetail;
@@ -29,185 +20,93 @@ type Props = {
 };
 
 export function SuperScorerPlay({ game, current, saving, onSave }: Props) {
-  const [rank, setRank] = useState<Rank | null>(null);
-  const [suit, setSuit] = useState<Suit | null>(null);
+  const plays = useMemo(() => playsFromRound(current), [current]);
+  const view = useMemo(() => buildSuperPlay({
+    playerCount: game.players.length,
+    firstLeadSeat: current.firstBidderSeat,
+    handSize: current.handSize,
+    players: game.players,
+    trumpCard: current.trumpCard ?? null,
+    plays,
+  }), [game.players, current, plays]);
+  const recorded = plays.map(({ playerId, s, r }) => ({ playerId, card: { s, r } }));
+  const turn = game.players.find((p) => p.id === view.turnPlayerId);
+  const last = view.completed.at(-1);
+  const leading = last && !view.current?.plays.length && last.winnerPlayerId === turn?.id;
+  const trick = Math.min(view.completed.length + 1, current.handSize);
 
-  const storedPlays = useMemo(() => playsFromRound(current), [current]);
-  const view = useMemo(
-    () =>
-      buildSuperPlay({
-        playerCount: game.players.length,
-        firstLeadSeat: current.firstBidderSeat,
-        handSize: current.handSize,
-        players: game.players.map((p) => ({
-          id: p.id,
-          seatIndex: p.seatIndex,
-        })),
-        trumpCard: current.trumpCard ?? null,
-        plays: storedPlays,
-      }),
-    [game.players, current, storedPlays],
-  );
+  const { active, list } = useActivePlayer<HTMLLIElement>(turn?.id);
 
-  const usedKeys = useMemo(() => new Set(view.usedKeys), [view.usedKeys]);
-  const needTrump = view.trumpCard == null;
-  const turnPlayer = game.players.find((p) => p.id === view.turnPlayerId);
-  const lastCompleted = view.completed[view.completed.length - 1];
-  const lastWinner = lastCompleted
-    ? game.players.find((p) => p.id === lastCompleted.winnerPlayerId)
-    : null;
-
-  function pickRank(next: Rank) {
-    setRank(next);
-    setSuit(null);
+  function playCard(card: CardJson) {
+    if (!view.trumpCard) return onSave({ trumpCard: card, plays: [] });
+    if (!turn) throw new Error('Missing player for this turn');
+    return onSave({
+      trumpCard: view.trumpCard,
+      plays: [...recorded, { playerId: turn.id, card }],
+    });
   }
-
-  async function playCard(card: CardJson) {
-    if (saving || usedKeys.has(cardKey(card))) return;
-    if (needTrump) {
-      await onSave({ trumpCard: card, plays: [] });
-    } else {
-      if (!view.turnPlayerId) return;
-      await onSave({
-        trumpCard: view.trumpCard,
-        plays: [
-          ...storedPlays.map((p) => ({
-            playerId: p.playerId,
-            card: { s: p.s, r: p.r },
-          })),
-          { playerId: view.turnPlayerId, card },
-        ],
-      });
-    }
-    setRank(null);
-    setSuit(null);
-  }
-
-  function pickSuit(next: Suit) {
-    if (!rank || saving) return;
-    const card = { s: next, r: rank };
-    if (usedKeys.has(cardKey(card))) return;
-    setSuit(next);
-    void playCard(card);
-  }
-
-  async function undo() {
-    if (storedPlays.length === 0) return;
-    const nextPlays = storedPlays.slice(0, -1).map((p) => ({
-      playerId: p.playerId,
-      card: { s: p.s, r: p.r },
-    }));
-    await onSave({ trumpCard: view.trumpCard, plays: nextPlays });
-    setRank(null);
-    setSuit(null);
-  }
-
-  const canUndo = storedPlays.length > 0;
 
   return (
-    <>
-      <div className={playMiddle}>
-        <div className="flex min-h-0 flex-col gap-2.5 overflow-auto px-0.5 pb-2">
-          {view.trumpCard && (
-            <p className="m-0 text-center font-650 text-grey-800">
-              Trump {suitGlyph(view.trumpCard.s)} {rankLabel(view.trumpCard.r)}
-              <span className={phaseDot}>·</span>
-              Trick {Math.min(view.completed.length + 1, current.handSize)}/
-              {current.handSize}
-            </p>
-          )}
-
-          <div className="flex flex-col gap-1">
-            {current.bidOrderPlayerIds.map((pid) => {
-              const e = current.entries.find((x) => x.playerId === pid);
-              if (!e) return null;
-              const taken = view.tricksTakenByPlayerId[pid] ?? 0;
-              const isTurn = pid === view.turnPlayerId && !needTrump;
-              return (
-                <div
-                  key={pid}
-                  className={cn(
-                    'flex items-center justify-between gap-2 rounded-btn border px-2.5 py-1.5 text-btn',
-                    isTurn
-                      ? 'border-grey-700 bg-sand-100 font-650'
-                      : 'border-line bg-surface',
-                  )}
-                >
-                  <span className="truncate">{e.playerName}</span>
-                  <strong>
-                    {taken}
-                    <span>/{e.bid}</span>
-                  </strong>
-                </div>
-              );
-            })}
-          </div>
-
-          {!needTrump && view.current && view.current.plays.length > 0 && (
-            <div className="flex flex-wrap justify-center gap-2">
-              {view.current.plays.map((p) => {
-                const name =
-                  game.players.find((x) => x.id === p.playerId)?.name ?? '';
-                return (
-                  <div
-                    key={`${p.playerId}-${p.playOrder}`}
-                    className="flex min-w-0 flex-col items-center gap-1 text-kicker text-muted"
-                  >
-                    <PlayingCard
-                      card={{
-                        key: p.key,
-                        suit: p.s,
-                        rank: p.r,
-                      }}
-                      compact
-                    />
-                    <span className="truncate">{name}</span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {!needTrump &&
-            view.current &&
-            view.current.plays.length === 0 &&
-            lastWinner && (
-              <p className={cn(hint, 'm-0 text-center')}>
-                {lastWinner.name} took it — leads
-              </p>
-            )}
-
-          <p className="mt-1 mb-0 text-center font-display text-2xl font-650">
-            {needTrump
-              ? 'Flip card — trump'
-              : turnPlayer
-                ? turnPlayer.name
-                : '—'}
-          </p>
-
-          <CardPicker
-            selectedRank={rank}
-            selectedSuit={suit}
-            usedKeys={usedKeys}
-            disabled={saving}
-            onSelectRank={pickRank}
-            onSelectSuit={pickSuit}
-          />
-        </div>
+    <div className={turnLayout}>
+      <div
+        ref={list}
+        tabIndex={0}
+        role="region"
+        aria-label="Player turns"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-1 focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        <ol className={cn(panel, 'overflow-clip')} aria-label="Tricks taken and bids">
+          {current.bidOrderPlayerIds.map((id) => {
+            const entry = current.entries.find((e) => e.playerId === id);
+            if (!entry || entry.bid === null) throw new Error('Missing bid for this turn');
+            const card = view.current?.plays.find((play) => play.playerId === id);
+            const isTurn = turn?.id === id && !!view.trumpCard;
+            return (
+              <li
+                key={id}
+                ref={isTurn ? active : null}
+                className={cn(
+                  'flex min-h-13 items-center gap-2 border-b border-line px-3 py-1.5 last:border-0 desktop:min-h-16 short:min-h-tap phone-land:min-h-9 phone-land:py-1',
+                  isTurn && 'bg-mint text-accent-hover',
+                )}
+              >
+                {isTurn && <ChevronRight size={18} aria-hidden className="shrink-0" />}
+                <span className="min-w-0 flex-1 truncate font-650">{entry.playerName}</span>
+                {card && (
+                  <span className="flex items-center gap-1 font-display font-semibold" role="img" aria-label={`${rankLabel(card.r)} of ${suitName[card.s]}`}>
+                    {rankLabel(card.r)}<Pip suit={card.s} className="size-4" />
+                  </span>
+                )}
+                <span className="text-lg font-semibold tabular-nums">
+                  {view.tricksTakenByPlayerId[id]}<span className="text-meta text-muted">/{entry.bid}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
       </div>
-
-      {canUndo && (
-        <div className={actionBar}>
-          <button
-            type="button"
-            className={btnClass({ kind: 'ghost', block: true })}
-            disabled={saving}
-            onClick={() => void undo()}
-          >
-            Undo
-          </button>
-        </div>
-      )}
-    </>
+      <div className="@container min-h-0 shrink-0 overflow-y-auto overscroll-contain p-1">
+        <Panel className="phone-land:@max-tile:px-1 portrait:short-play:gap-1.5 portrait:short-play:p-2">
+          <div className="flex min-w-0 items-center justify-between gap-2" aria-live="polite">
+            <h2 className="min-w-0 truncate font-display text-2xl tracking-tight short-play:text-xl">
+              {view.trumpCard ? turn?.name : 'Choose trump'}
+            </h2>
+            <span className={cn(hint, 'shrink-0')}>
+              {leading && <span className="mr-2 font-semibold text-accent">Leads</span>}
+              Trick {trick}/{current.handSize}
+            </span>
+          </div>
+          <CardEntry
+            key={plays.length}
+            usedKeys={new Set(view.usedKeys)}
+            saving={saving}
+            onPick={playCard}
+            onUndo={recorded.length > 0
+              ? () => onSave({ trumpCard: view.trumpCard, plays: recorded.slice(0, -1) })
+              : undefined}
+          />
+        </Panel>
+      </div>
+    </div>
   );
 }

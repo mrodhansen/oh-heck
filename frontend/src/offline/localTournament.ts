@@ -268,7 +268,7 @@ export function localSeatTables(t: TournamentDetail): {
 export function localStartTable(
   t: TournamentDetail,
   tableId: string,
-  opts?: { gameId?: string; playerIds?: string[]; superScorer?: boolean },
+  opts?: { gameId?: string; superScorer?: boolean },
 ): {
   tournament: TournamentDetail;
   game: GameDetail;
@@ -289,10 +289,8 @@ export function localStartTable(
 
   const names = seats.map((s) => s.name);
   const gameId = opts?.gameId ?? newId();
-  const playerIds = opts?.playerIds ?? names.map(() => newId());
-  if (playerIds.length !== names.length) {
-    throw new Error('playerIds must match seats');
-  }
+  // The server uses each roster player's identity for every game at their table.
+  const playerIds = seats.map((s) => s.tournamentPlayerId);
 
   const gameName = table.isHighTable
     ? `${t.name ?? 'Tournament'} — High Table`

@@ -67,16 +67,14 @@ describe('localTournament', () => {
 
     const started = localStartTable(seated.tournament, seated.plan[0]!.id, {
       gameId: '66666666-6666-4666-8666-666666666666',
-      playerIds: [
-        '77777777-7777-4777-8777-777777777777',
-        '88888888-8888-4888-8888-888888888888',
-        '99999999-9999-4999-8999-999999999999',
-        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-      ],
     });
     expect(started.tournament.status).toBe('IN_PROGRESS');
     expect(started.game.tournamentId).toBe(t.id);
     expect(started.game.players).toHaveLength(4);
+    const roster = seated.plan[0].seats.map((seat) => seat.tournamentPlayerId);
+    expect(started.playerIds).toEqual(roster);
+    expect(started.game.players.map((player) => player.id)).toEqual(roster);
+    expect(started.game.rounds[0].entries.map((entry) => entry.playerId)).toEqual(roster);
     expect(started.game.status).toBe('BIDDING');
   });
 

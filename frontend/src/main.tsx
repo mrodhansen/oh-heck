@@ -6,9 +6,9 @@ import { AuthProvider } from './useAuth';
 import { startApiStatusWatcher } from './api/health';
 import { startSyncListeners } from './offline/sync';
 import { startPwaUpdateWatcher } from './pwa/update';
-import { getCastAppId } from './cast/snapshot';
-import { initCast } from './cast/sender';
 import { disablePageZoom } from './noZoom';
+import '@fontsource-variable/dm-sans/wght.css';
+import '@fontsource-variable/fraunces/wght.css';
 import './styles.css';
 
 const baseraw = import.meta.env.BASE_URL || '/';
@@ -18,7 +18,6 @@ disablePageZoom();
 startApiStatusWatcher();
 startSyncListeners();
 startPwaUpdateWatcher();
-void initCast(getCastAppId()).catch(() => undefined);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

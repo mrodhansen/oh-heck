@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -20,18 +21,29 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+export const signInLink = { to: '/account', state: 'return-after-sign-in' } as const;
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [user, setCurrentUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const version = useRef(0);
+
+  const setUser = useCallback((next: AuthUser | null) => {
+    // A sign-in or sign-out supersedes any account check still in flight.
+    version.current++;
+    setCurrentUser(next);
+    setLoading(false);
+  }, []);
 
   const refresh = useCallback(async () => {
+    const request = ++version.current;
     try {
       const res = await authApi.me();
-      setUser(res.user);
+      if (request === version.current) setCurrentUser(res.user);
     } catch (e) {
-      if (!isNetworkFailure(e)) setUser(null);
+      if (request === version.current && !isNetworkFailure(e)) setCurrentUser(null);
     } finally {
-      setLoading(false);
+      if (request === version.current) setLoading(false);
     }
   }, []);
 
@@ -44,7 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({ user, loading, refresh, setUser }),
-    [user, loading, refresh],
+    [user, loading, refresh, setUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

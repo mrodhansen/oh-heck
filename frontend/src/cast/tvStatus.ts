@@ -12,10 +12,12 @@ export function tvGameStatus(game: GameDetail): string {
     throw new Error(`Missing round ${game.currentRound}`);
   }
   const phase = game.phase === 'bidding' ? 'Bidding' : 'Scoring';
-  return `Round ${round.number} · ${round.handSize} cards · ${phase}`;
+  const cards = round.handSize === 1 ? '1 card' : `${round.handSize} cards`;
+  return `Round ${round.number} · ${cards} · ${phase}`;
 }
 
 export function tvBoardFingerprint(game: GameDetail): string {
+  const players = game.players.map((p) => `${p.id}:${p.name}`).join(';');
   const standings = [...game.standings]
     .sort((a, b) => a.place - b.place)
     .map((s) => `${s.playerId}:${s.total}:${s.place}`)
@@ -28,5 +30,5 @@ export function tvBoardFingerprint(game: GameDetail): string {
       return `${r.number}:${r.complete}:${r.forceBurn}:${entries}`;
     })
     .join('|');
-  return `${game.phase}:${game.status}:${game.currentRound}:${standings}:${rounds}`;
+  return `${game.id}:${game.phase}:${game.status}:${game.currentRound}:${players}:${standings}:${rounds}`;
 }

@@ -5,7 +5,7 @@ import {
   parseApiErrorBody,
 } from './errors';
 import { apiBaseUrl } from './baseUrl';
-import { isHoldingPage, noteApiReady, noteApiStarting } from './health';
+import { isHoldingPage, isOnline, noteApiReady, noteApiStarting } from './health';
 
 const API_URL = apiBaseUrl();
 
@@ -47,6 +47,7 @@ export async function httpRequest<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
+  if (!isOnline()) throw new NetworkError();
   let res: Response;
   try {
     const headers = new Headers(init?.headers);

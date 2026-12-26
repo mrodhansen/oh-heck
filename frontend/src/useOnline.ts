@@ -1,27 +1,10 @@
-import { useEffect, useState } from 'react';
-import { getApiStatus, onApiStatusChange, type ApiStatus } from './api/health';
-import { isOnline } from './offline/sync';
+import { useSyncExternalStore } from 'react';
+import { getApiStatus, isOnline, onApiStatusChange, type ApiStatus } from './api/health';
 
-/** Reactive navigator.onLine for gating online-only UI. */
 export function useOnline(): boolean {
-  const [online, setOnline] = useState(isOnline);
-
-  useEffect(() => {
-    const sync = () => setOnline(isOnline());
-    window.addEventListener('online', sync);
-    window.addEventListener('offline', sync);
-    return () => {
-      window.removeEventListener('online', sync);
-      window.removeEventListener('offline', sync);
-    };
-  }, []);
-
-  return online;
+  return useSyncExternalStore(onApiStatusChange, isOnline, isOnline);
 }
 
-/** Reactive API reachability: offline / waking / ready. */
 export function useApiStatus(): ApiStatus {
-  const [status, setStatus] = useState(getApiStatus);
-  useEffect(() => onApiStatusChange(setStatus), []);
-  return status;
+  return useSyncExternalStore(onApiStatusChange, getApiStatus, getApiStatus);
 }

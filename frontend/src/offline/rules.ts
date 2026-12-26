@@ -1,5 +1,7 @@
 const HAND_SIZES = [7, 6, 5, 4, 3, 2, 1, 2, 3, 4, 5, 6, 7] as const;
 export const TOTAL_ROUNDS = 13;
+export const MAX_PLAYER_NAME_LENGTH = 40;
+export const MAX_GAME_NAME_LENGTH = 80;
 
 export function getHandSize(roundNumber: number): number {
   const size = HAND_SIZES[roundNumber - 1];

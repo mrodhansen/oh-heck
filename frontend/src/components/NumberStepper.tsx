@@ -1,63 +1,28 @@
-import { hint, stepper, stepperBtn, stepperValue } from '../ui';
-import { cn } from '../cn';
+import { Minus, Plus } from 'lucide-react';
+import { cn, IconButton } from '../ui';
 
 type Props = {
   value: number;
   min: number;
   max: number;
   onChange: (n: number) => void;
-  disabled?: boolean;
   forbidden?: number | null;
-  /** When set, center shows `value/ofTotal` (e.g. got/bid). */
-  ofTotal?: number | null;
 };
 
-export function NumberStepper({
-  value,
-  min,
-  max,
-  onChange,
-  disabled,
-  forbidden,
-  ofTotal,
-}: Props) {
+export function NumberStepper({ value, min, max, onChange, forbidden }: Props) {
+  const invalid = value === forbidden;
+  const lower = value - 1 === forbidden ? value - 2 : value - 1;
+  const higher = value + 1 === forbidden ? value + 2 : value + 1;
   return (
-    <div className={stepper}>
-      <button
-        type="button"
-        className={stepperBtn}
-        disabled={disabled || value <= min}
-        onClick={() => onChange(Math.max(min, value - 1))}
-        aria-label="Decrease"
+    <div className="flex items-center justify-between gap-1">
+      <IconButton icon={Minus} label="Decrease" disabled={lower < min} onClick={() => onChange(lower)} />
+      <output
+        className={cn('text-xl font-bold tabular-nums', invalid && 'text-danger')}
+        aria-label={invalid ? 'Invalid bid' : undefined}
       >
-        −
-      </button>
-      <div className={stepperValue}>
-        {ofTotal != null ? (
-          <>
-            {value}
-            <span className="text-kicker font-semibold text-muted">
-              /{ofTotal}
-            </span>
-          </>
-        ) : (
-          value
-        )}
-        {forbidden !== null && forbidden !== undefined && value === forbidden ? (
-          <div className={cn(hint, 'mt-1 font-sans text-kicker font-medium text-danger')}>
-            illegal
-          </div>
-        ) : null}
-      </div>
-      <button
-        type="button"
-        className={stepperBtn}
-        disabled={disabled || value >= max}
-        onClick={() => onChange(Math.min(max, value + 1))}
-        aria-label="Increase"
-      >
-        +
-      </button>
+        {value}
+      </output>
+      <IconButton icon={Plus} label="Increase" disabled={higher > max} onClick={() => onChange(higher)} />
     </div>
   );
 }

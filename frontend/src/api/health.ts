@@ -10,7 +10,7 @@ const listeners = new Set<(status: ApiStatus) => void>();
 let status: ApiStatus = 'unknown';
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let started = false;
-let probeInFlight: Promise<ApiStatus> | null = null;
+let activeProbe: AbortController | null = null;
 
 export function getApiStatus(): ApiStatus {
   return status;
@@ -27,12 +27,6 @@ export function onApiStatusChange(
   return () => listeners.delete(fn);
 }
 
-function setStatus(next: ApiStatus): void {
-  if (status === next) return;
-  status = next;
-  for (const fn of listeners) fn(status);
-}
-
 export function isHoldingPage(contentType: string, body: string): boolean {
   const ct = contentType.toLowerCase();
   if (ct.includes('application/json')) return false;
@@ -46,15 +40,15 @@ export function isHealthOkBody(body: unknown): body is { ok: true } {
   return Reflect.get(body, 'ok') === true;
 }
 
-function deviceOnline(): boolean {
+export function isOnline(): boolean {
   return typeof navigator === 'undefined' ? true : navigator.onLine;
 }
 
-export async function probeHealth(): Promise<ApiStatus> {
-  if (!deviceOnline()) return 'offline';
+export async function probeHealth(signal?: AbortSignal): Promise<ApiStatus> {
+  if (!isOnline()) return 'offline';
 
   try {
-    const res = await fetch(`${API_URL}/health`, { credentials: 'include' });
+    const res = await fetch(`${API_URL}/health`, { credentials: 'include', cache: 'no-store', signal });
     if (res.status === 502 || res.status === 503 || res.status === 504) {
       return 'waking';
     }
@@ -71,7 +65,7 @@ export async function probeHealth(): Promise<ApiStatus> {
     }
     return isHealthOkBody(parsed) ? 'ready' : 'waking';
   } catch {
-    return deviceOnline() ? 'waking' : 'offline';
+    return isOnline() ? 'waking' : 'offline';
   }
 }
 
@@ -82,65 +76,54 @@ function stopPolling(): void {
   }
 }
 
-function schedulePoll(): void {
-  stopPolling();
-  pollTimer = setTimeout(() => {
-    void runProbe();
-  }, WAKE_POLL_MS);
+function setStatus(reported: ApiStatus): void {
+  // A cached response can arrive while the device is still offline.
+  const next = isOnline() ? reported : 'offline';
+  if (next === 'ready' || next === 'offline') {
+    activeProbe?.abort();
+    activeProbe = null;
+  }
+  if (next === 'ready') {
+    stopPolling();
+  } else if (started && pollTimer === null && !activeProbe) {
+    // After an offline reload the browser can miss the online event. Check
+    // its local flag until it changes, without sending requests offline.
+    pollTimer = setTimeout(runProbe, WAKE_POLL_MS);
+  }
+  if (status === next) return;
+  status = next;
+  for (const fn of listeners) fn(status);
 }
 
-async function runProbe(): Promise<ApiStatus> {
-  if (probeInFlight) return probeInFlight;
-  probeInFlight = (async () => {
-    if (!deviceOnline()) {
-      setStatus('offline');
-      stopPolling();
-      return 'offline';
-    }
-    if (status === 'unknown' || status === 'offline') {
-      setStatus('waking');
-    }
-    const next = await probeHealth();
-    setStatus(next);
-    if (next === 'ready' || next === 'offline') {
-      stopPolling();
-    } else {
-      schedulePoll();
-    }
-    return next;
-  })().finally(() => {
-    probeInFlight = null;
-  });
-  return probeInFlight;
+async function runProbe(): Promise<void> {
+  stopPolling();
+  if (!isOnline()) {
+    setStatus('offline');
+    return;
+  }
+  if (activeProbe) return;
+  const probe = new AbortController();
+  activeProbe = probe;
+  if (status !== 'ready') setStatus('waking');
+  const next = await probeHealth(probe.signal);
+  if (probe.signal.aborted) return;
+  activeProbe = null;
+  setStatus(next);
 }
 
 export function noteApiReady(): void {
   setStatus('ready');
-  stopPolling();
 }
 
 export function noteApiStarting(): void {
-  if (!deviceOnline()) {
-    setStatus('offline');
-    stopPolling();
-    return;
-  }
   setStatus('waking');
-  if (started && pollTimer === null && !probeInFlight) {
-    schedulePoll();
-  }
 }
 
 export function startApiStatusWatcher(): void {
   if (started || typeof window === 'undefined') return;
   started = true;
-  window.addEventListener('online', () => {
-    void runProbe();
-  });
-  window.addEventListener('offline', () => {
-    setStatus('offline');
-    stopPolling();
-  });
+  window.addEventListener('online', runProbe);
+  window.addEventListener('offline', runProbe);
   void runProbe();
 }
 
@@ -148,6 +131,11 @@ export function resetApiStatusForTests(): void {
   stopPolling();
   status = 'unknown';
   started = false;
-  probeInFlight = null;
+  activeProbe?.abort();
+  activeProbe = null;
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('online', runProbe);
+    window.removeEventListener('offline', runProbe);
+  }
   listeners.clear();
 }

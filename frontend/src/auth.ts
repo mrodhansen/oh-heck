@@ -1,5 +1,7 @@
 import { httpRequest, setAuthToken } from './api/http';
 import type { StatsPlayer } from './api';
+import { requireSyncedGameForClaim } from './offline/gameList';
+import { MAX_PLAYER_NAME_LENGTH } from './offline/rules';
 
 export type AuthUser = {
   id: string;
@@ -14,6 +16,13 @@ export function accountDisplayName(
   user: Pick<AuthUser, 'firstName' | 'lastName'>,
 ): string {
   return `${user.firstName} ${user.lastName}`.replace(/\s+/g, ' ').trim();
+}
+
+export function accountPlayerName(
+  user: Pick<AuthUser, 'username' | 'firstName' | 'lastName'>,
+): string {
+  const fullName = accountDisplayName(user);
+  return fullName.length <= MAX_PLAYER_NAME_LENGTH ? fullName : user.username;
 }
 
 export function accountNameNeedles(
@@ -111,14 +120,16 @@ export const authApi = {
 
   claimable: () => httpRequest<ClaimableGame[]>('/auth/me/claimable'),
 
-  claim: (gameId: string, playerId: string) =>
-    httpRequest<{ ok: boolean; alreadyClaimed?: boolean }>(
+  claim: async (gameId: string, playerId: string) => {
+    await requireSyncedGameForClaim(gameId);
+    return httpRequest<{ ok: boolean; alreadyClaimed?: boolean }>(
       `/auth/games/${gameId}/claim`,
       {
         method: 'POST',
         body: JSON.stringify({ playerId }),
       },
-    ),
+    );
+  },
 };
 
 export async function claimSelectedGames(

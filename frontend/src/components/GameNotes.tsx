@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { NotebookPen, Pencil, Plus } from 'lucide-react';
 import type { GameNote } from '../api';
 import { toUserMessage } from '../api/errors';
 import {
@@ -6,16 +7,7 @@ import {
   MAX_NOTES_PER_GAME,
   createGameNote,
 } from '../offline/notes';
-import {
-  banner,
-  btnClass,
-  card,
-  cn,
-  empty,
-  field,
-  list,
-  panelScroll,
-} from '../ui';
+import { Button, cn, EmptyState, IconButton, list, Notice, stack, stackSm, TextArea } from '../ui';
 
 type Props = {
   notes: GameNote[];
@@ -36,16 +28,15 @@ export function GameNotes({ notes, readOnly = false, onSave }: Props) {
     setItems(notes);
   }, [notes, saving, editingId]);
 
-  async function commit(next: GameNote[]) {
+  async function commit(next: GameNote[], onSaved: () => void) {
     setSaving(true);
     setError(null);
-    setItems(next);
     try {
       await onSave(next);
+      setItems(next);
+      onSaved();
     } catch (e) {
-      setItems(notes);
       setError(toUserMessage(e, 'Failed to save notes'));
-      throw e;
     } finally {
       setSaving(false);
     }
@@ -59,12 +50,7 @@ export function GameNotes({ notes, readOnly = false, onSave }: Props) {
       setError(`At most ${MAX_NOTES_PER_GAME} notes`);
       return;
     }
-    try {
-      await commit([createGameNote(text), ...items]);
-      setDraft('');
-    } catch {
-      /* error already set */
-    }
+    await commit([createGameNote(text), ...items], () => setDraft(''));
   }
 
   async function saveEdit() {
@@ -74,18 +60,11 @@ export function GameNotes({ notes, readOnly = false, onSave }: Props) {
       setError('Note cannot be empty');
       return;
     }
-    try {
-      const now = new Date().toISOString();
-      await commit(
-        items.map((n) =>
-          n.id === editingId ? { ...n, text, updatedAt: now } : n,
-        ),
-      );
-      setEditingId(null);
-      setEditText('');
-    } catch {
-      /* error already set */
-    }
+    const now = new Date().toISOString();
+    await commit(
+      items.map((n) => n.id === editingId ? { ...n, text, updatedAt: now } : n),
+      cancelEdit,
+    );
   }
 
   function startEdit(note: GameNote) {
@@ -106,47 +85,46 @@ export function GameNotes({ notes, readOnly = false, onSave }: Props) {
     items.length < MAX_NOTES_PER_GAME;
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
+    <div className={stack}>
       {!readOnly && (
-        <form className="flex shrink-0 flex-col gap-2" onSubmit={addNote}>
-          <label className={field}>
-            New note
-            <textarea
-              className="min-h-notes"
-              value={draft}
-              maxLength={MAX_NOTE_LENGTH}
-              rows={3}
-              placeholder="Write a note…"
-              disabled={saving || editingId != null}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                setError(null);
-              }}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  void addNote(e);
-                }
-              }}
-            />
-          </label>
+        <form className="flex shrink-0 flex-col gap-2 phone-land:flex-row phone-land:items-end" onSubmit={addNote}>
+          <TextArea
+            aria-label="New note"
+            className="min-h-notes phone-land:min-h-16 phone-land:flex-1"
+            value={draft}
+            maxLength={MAX_NOTE_LENGTH}
+            rows={2}
+            placeholder="Write a note…"
+            disabled={saving || editingId != null}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setError(null);
+            }}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault();
+                void addNote(e);
+              }
+            }}
+          />
           <div className="flex justify-end">
-            <button
+            <Button
               type="submit"
-              className={btnClass({ kind: 'primary' })}
+              kind="primary"
               disabled={saving || !canAdd}
             >
-              {saving && !editingId ? 'Saving…' : 'Save'}
-            </button>
+              <Plus size={17} aria-hidden />
+              {saving && !editingId ? 'Saving…' : 'Add note'}
+            </Button>
           </div>
         </form>
       )}
 
-      {error && <div className={cn(banner, 'shrink-0')}>{error}</div>}
+      {error && !editingId && <Notice reveal>{error}</Notice>}
 
-      <div className={panelScroll}>
+      <div className="shrink-0">
         {items.length === 0 ? (
-          <div className={cn(card, empty)}>No notes yet.</div>
+          <EmptyState icon={NotebookPen}>No notes yet.</EmptyState>
         ) : (
           <div className={list}>
             {items.map((note) => {
@@ -154,66 +132,61 @@ export function GameNotes({ notes, readOnly = false, onSave }: Props) {
               return (
                 <div
                   key={note.id}
-                  className="flex flex-col gap-2 border-b border-line px-3.5 py-3 last:border-b-0"
+                  className="flex min-w-0 items-start gap-2 border-b border-line px-4 py-3 last:border-b-0"
                 >
                   {editing ? (
-                    <>
-                      <label className={field}>
-                        Edit note
-                        <textarea
-                          value={editText}
-                          maxLength={MAX_NOTE_LENGTH}
-                          rows={3}
-                          disabled={saving}
-                          autoFocus
-                          onChange={(e) => {
-                            setEditText(e.target.value);
-                            setError(null);
-                          }}
-                          onKeyDown={(e) => {
-                            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                              e.preventDefault();
-                              void saveEdit();
-                            }
-                            if (e.key === 'Escape') cancelEdit();
-                          }}
-                        />
-                      </label>
+                    <div className={cn(stackSm, 'flex-1')}>
+                      <TextArea
+                        label="Edit note"
+                        className="min-h-notes"
+                        value={editText}
+                        maxLength={MAX_NOTE_LENGTH}
+                        rows={3}
+                        disabled={saving}
+                        autoFocus
+                        onChange={(e) => {
+                          setEditText(e.target.value);
+                          setError(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                            e.preventDefault();
+                            void saveEdit();
+                          }
+                          if (e.key === 'Escape') cancelEdit();
+                        }}
+                      />
+                      {error && <Notice reveal>{error}</Notice>}
                       <div className="flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          className={btnClass({ kind: 'ghost', size: 'sm' })}
+                        <Button
+                          kind="ghost"
+                          size="sm"
                           disabled={saving}
                           onClick={cancelEdit}
                         >
                           Cancel
-                        </button>
-                        <button
-                          type="button"
-                          className={btnClass({ kind: 'primary', size: 'sm' })}
+                        </Button>
+                        <Button
+                          kind="primary"
+                          size="sm"
                           disabled={saving || !editText.trim()}
                           onClick={() => void saveEdit()}
                         >
                           {saving ? 'Saving…' : 'Save'}
-                        </button>
+                        </Button>
                       </div>
-                    </>
+                    </div>
                   ) : (
                     <>
-                      <p className="m-0 wrap-anywhere whitespace-pre-wrap leading-snug">
+                      <p className="min-w-0 flex-1 self-center leading-relaxed wrap-anywhere whitespace-pre-wrap">
                         {note.text}
                       </p>
                       {!readOnly && (
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            className={btnClass({ kind: 'ghost', size: 'sm' })}
-                            disabled={saving || editingId != null}
-                            onClick={() => startEdit(note)}
-                          >
-                            Edit
-                          </button>
-                        </div>
+                        <IconButton
+                          plain label="Edit note" icon={Pencil}
+                          disabled={saving || editingId != null}
+                          onClick={() => startEdit(note)}
+                        />
                       )}
                     </>
                   )}

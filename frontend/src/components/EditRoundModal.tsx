@@ -3,22 +3,7 @@ import { GameDetail } from '../api';
 import { toUserMessage } from '../api/errors';
 import { NumberStepper } from './NumberStepper';
 import { forbiddenLastBid } from '../offline/rules';
-import {
-  banner,
-  bannerInfo,
-  btnClass,
-  card,
-  cn,
-  grid2,
-  hint,
-  modal,
-  modalBackdrop,
-  muted,
-  pageTitle,
-  row,
-  stack,
-  stackSm,
-} from '../ui';
+import { Button, cn, Dialog, grid2, hint, Notice, row, stackSm, Switch } from '../ui';
 
 type Props = {
   game: GameDetail;
@@ -81,30 +66,23 @@ export function EditRoundModal({
   const trickSum = Object.values(tricks).reduce((a, b) => a + b, 0);
   const tricksLeft = Math.max(0, handSize - trickSum);
   const lastId = bidOrder[bidOrder.length - 1];
+  const invalidBid = forbiddenLast !== null && bids[lastId] === forbiddenLast;
+  const canSave = !saving && !invalidBid && trickSum === handSize;
+  const status = invalidBid
+    ? `Dealer can’t bid ${forbiddenLast}`
+    : trickBalance(trickSum, handSize);
 
   if (!round || (!round.complete && !allowIncomplete)) {
     return (
-      <div className={modalBackdrop} onClick={onClose}>
-        <div className={cn(modal, stack)} onClick={(e) => e.stopPropagation()}>
-          <p className={banner}>Cannot edit an incomplete round.</p>
-          <button type="button" className={btnClass({ kind: 'ghost' })} onClick={onClose}>
-            Close
-          </button>
-        </div>
-      </div>
+      <Dialog title="Edit round" onClose={onClose}>
+        <Notice>Cannot edit an incomplete round.</Notice>
+      </Dialog>
     );
   }
 
   async function submit() {
+    if (!canSave) return;
     setError(null);
-    if (lastId != null && forbiddenLast !== null && bids[lastId] === forbiddenLast) {
-      setError(`Dealer cannot bid ${forbiddenLast}`);
-      return;
-    }
-    if (trickSum !== handSize) {
-      setError(`Tricks must sum to ${handSize} (now ${trickSum})`);
-      return;
-    }
     setSaving(true);
     try {
       const bidPayload = game.players.map((p) => {
@@ -134,99 +112,80 @@ export function EditRoundModal({
   }
 
   return (
-    <div className={modalBackdrop} onClick={onClose}>
-      <div className={cn(modal, stack)} onClick={(e) => e.stopPropagation()}>
-        <div className={cn(row, 'justify-between')}>
-          <h3 className={pageTitle}>
-            Edit round {roundNumber}
-          </h3>
-          <button type="button" className={btnClass({ kind: 'ghost', size: 'sm' })} onClick={onClose}>
-            Close
-          </button>
-        </div>
-        <div className={cn(row, 'justify-between')}>
-          <p className={cn(hint, 'm-0')}>
-            {handSize} cards · bid order
-          </p>
-          <button
-            type="button"
-            className={cn(
-              'self-center min-h-tap cursor-pointer rounded-btn border px-3 text-meta font-bold tracking-wide',
-              forceBurn
-                ? 'border-grey-800 bg-grey-800 text-sand-50'
-                : 'border-line-strong bg-surface-2 text-grey-800',
-            )}
-            aria-pressed={forceBurn}
-            onClick={() => setForceBurn((v) => !v)}
-          >
-            Force burn
-          </button>
-        </div>
-
-        {error && <div className={banner}>{error}</div>}
-
+    <Dialog
+      title={`Edit round ${roundNumber}`}
+      onClose={onClose}
+      busy={saving}
+      footer={
         <div className={stackSm}>
-          {bidOrder.map((pid, idx) => {
-            const p = game.players.find((x) => x.id === pid)!;
-            const isLast = idx === bidOrder.length - 1;
-            return (
-              <div key={pid} className={cn(card, stackSm)}>
-                <div>
-                  <strong>{p.name}</strong>
-                  {isLast && (
-                    <span className={muted}> · dealer / last bid</span>
-                  )}
-                </div>
-                <div className={grid2}>
-                  <div>
-                    <div className={cn(hint, 'mb-1.5')}>
-                      Bid
-                      {isLast && forbiddenLast !== null
-                        ? ` (not ${forbiddenLast})`
-                        : ''}
-                    </div>
-                    <NumberStepper
-                      value={bids[pid] ?? 0}
-                      min={0}
-                      max={handSize}
-                      forbidden={isLast ? forbiddenLast : null}
-                      onChange={(n) =>
-                        setBids((prev) => ({ ...prev, [pid]: n }))
-                      }
-                    />
-                  </div>
-                  <div>
-                    <div className={cn(hint, 'mb-1.5')}>
-                      Tricks
-                    </div>
-                    <NumberStepper
-                      value={tricks[pid] ?? 0}
-                      min={0}
-                      max={(tricks[pid] ?? 0) + tricksLeft}
-                      onChange={(n) =>
-                        setTricks((prev) => ({ ...prev, [pid]: n }))
-                      }
-                    />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+          {error && <Notice>{error}</Notice>}
+          <div className={cn(row, 'justify-between')}>
+            <span role="status" className={cn('text-sm font-semibold tabular-nums', (invalidBid || trickSum !== handSize) && 'text-danger')}>
+              {status}
+            </span>
+            <Button kind="primary" disabled={!canSave} onClick={submit}>
+              {saving ? 'Saving…' : 'Save round'}
+            </Button>
+          </div>
         </div>
-
-        <div className={trickSum === handSize ? bannerInfo : banner}>
-          Tricks total: {trickSum} / {handSize}
-        </div>
-
-        <button
-          type="button"
-          className={btnClass({ kind: 'primary', block: true })}
-          disabled={saving}
-          onClick={submit}
-        >
-          {saving ? 'Saving…' : 'Save round'}
-        </button>
+      }
+    >
+      <div className={cn(row, 'justify-between')}>
+        <span className={hint}>{handSize} {handSize === 1 ? 'card' : 'cards'}</span>
+        <Switch label="Force burn" checked={forceBurn} disabled={saving} onChange={(next) => {
+          setError(null);
+          setForceBurn(next);
+        }} />
       </div>
-    </div>
+      {bidOrder.map((pid) => {
+        const player = game.players.find((x) => x.id === pid);
+        if (!player) throw new Error(`Missing player ${pid}`);
+        const dealer = pid === lastId;
+        return (
+          <fieldset key={pid} className="min-w-0 border-t border-line pt-2" disabled={saving}>
+            <legend className="max-w-full pr-2 font-semibold wrap-anywhere">
+              {player.name}
+              {dealer && <span className={hint}> · Dealer</span>}
+            </legend>
+            <div className={cn(grid2, 'small:gap-6')}>
+              <div role="group" aria-label={`Bid for ${player.name}`}>
+                <div className={cn(hint, 'mb-1.5 text-center')}>
+                  Bid{dealer && forbiddenLast !== null && ` (except ${forbiddenLast})`}
+                </div>
+                <NumberStepper
+                  value={bids[pid]}
+                  min={0}
+                  max={handSize}
+                  forbidden={dealer ? forbiddenLast : null}
+                  onChange={(n) => {
+                    setError(null);
+                    setBids((prev) => ({ ...prev, [pid]: n }));
+                  }}
+                />
+              </div>
+              <div role="group" aria-label={`Tricks for ${player.name}`}>
+                <div className={cn(hint, 'mb-1.5 text-center')}>Tricks</div>
+                <NumberStepper
+                  value={tricks[pid]}
+                  min={0}
+                  max={tricks[pid] + tricksLeft}
+                  onChange={(n) => {
+                    setError(null);
+                    setTricks((prev) => ({ ...prev, [pid]: n }));
+                  }}
+                />
+              </div>
+            </div>
+          </fieldset>
+        );
+      })}
+    </Dialog>
   );
+}
+
+function trickBalance(total: number, handSize: number) {
+  if (total === handSize) return `Tricks ${total}/${handSize}`;
+  const difference = Math.abs(handSize - total);
+  const unit = difference === 1 ? 'trick' : 'tricks';
+  return total < handSize ? `${difference} ${unit} left` : `${difference} extra ${unit}`;
 }

@@ -48,6 +48,13 @@ export class ApiStartingError extends Error {
   }
 }
 
+export class CacheMissError extends Error {
+  constructor(resource: 'Game' | 'Tournament' | 'Stats') {
+    super(`${resource} not available offline`);
+    this.name = 'CacheMissError';
+  }
+}
+
 export class HttpError extends Error {
   readonly name = 'HttpError';
 

@@ -1,1074 +1,262 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, GameDetail } from '../api';
-import { toUserMessage } from '../api/errors';
-import { NumberStepper } from '../components/NumberStepper';
-import { PlayingCard } from '../components/PlayingCard';
-import { Scoreboard } from '../components/Scoreboard';
-import { CastScoreboardButton } from '../components/CastScoreboardButton';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Crown, LogOut, UsersRound } from 'lucide-react';
+import { api, type GameDetail } from '../api';
+import { HttpError, toUserMessage } from '../api/errors';
 import { BlockedScreen } from '../components/BlockedScreen';
+import { GameHeader, type GameTab } from '../components/GameHeader';
+import { LivePlayTable } from '../components/LivePlayTable';
+import { Scoreboard } from '../components/Scoreboard';
+import { ShareGameButton } from '../components/ShareGameButton';
 import { liveApi } from '../live/api';
-import { trumpLabel } from '../live/cards';
 import { clearLiveAuth, loadLiveAuth } from '../live/session';
-import type { LivePlayerPublic, LiveView } from '../live/types';
+import type { LiveAuth, LiveView } from '../live/types';
+import { useApiStatus } from '../useOnline';
 import { useSocketRoom } from '../useSocketRoom';
+import { usePageData } from './useSyncedData';
 import {
-  banner,
-  bannerWarn,
-  boardMid,
-  boardTrump,
-  boardTrumpLabel,
-  boardTrumpSuit,
-  btnClass,
-  card,
-  cn,
-  empty,
-  gameScreen,
-  gameTabClass,
-  gameTabs,
-  gameTopbar,
-  hint,
-  iconBtn,
-  iconBtnSpacer,
-  liveBidBackdrop,
-  liveBidRange,
-  liveBidReopen,
-  liveBidSheet,
-  liveBidSheetTitle,
-  liveBidSheetTop,
-  liveFeltWrap,
-  liveHand,
-  liveMeArea,
-  livePhaseHeader,
-  livePhaseRow,
-  livePhaseRowMeta,
-  livePlay,
-  livePlayBody,
-  liveTurnHint,
-  lobbyCenter,
-  lobbyCode,
-  lobbyCodeLabel,
-  lobbyCol,
-  lobbyMe,
-  lobbySides,
-  lobbyTable,
-  pageFit,
-  panelScroll,
-  phaseDot,
-  stack,
-  trickCount,
-  trickEmpty,
-  trickWinnerLabel,
+  Button, ButtonLink, cn, CopyLinkButton, Dialog, gameScreen, hint, Notice, Page, PageLoading, panel,
+  Panel, panelScroll, RetryNotice, row, stack,
 } from '../ui';
 
-export function LiveSessionPage() {
+export default function LiveSessionPage() {
   const { id } = useParams<{ id: string }>();
-  const nav = useNavigate();
-  const auth = id ? loadLiveAuth(id) : null;
-
-  const [view, setView] = useState<LiveView | null>(null);
-  const [board, setBoard] = useState<GameDetail | null>(null);
-  const [boardError, setBoardError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'play' | 'board'>('play');
-  const [busy, setBusy] = useState(false);
-  const [bid, setBid] = useState(0);
-  const [forceBurn, setForceBurn] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  const loadBoard = useCallback(async (gameId: string) => {
-    try {
-      const g = await api.getGame(gameId);
-      setBoard(g);
-      setBoardError(null);
-    } catch (e) {
-      setBoard(null);
-      setBoardError(toUserMessage(e, 'Scoreboard unavailable'));
-    }
-  }, []);
-
-  const load = useCallback(async () => {
-    if (!id || !auth) return;
-    const data = await liveApi.get(id, auth.token);
-    setView(data);
-    if (data.gameId) {
-      await loadBoard(data.gameId);
-    }
-  }, [id, auth?.token, loadBoard]);
-
-  useEffect(() => {
-    if (!id) return;
-    if (!auth) {
-      setError('No seat on this device — join with the game code.');
-      setLoading(false);
-      return;
-    }
-    let alive = true;
-    setLoading(true);
-    load()
-      .catch((e: unknown) => {
-        if (alive) setError(toUserMessage(e, 'Could not load session'));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [id, auth?.token, load]);
-
-  useSocketRoom(
-    id ? `live:${id}` : null,
-    'live:update',
-    () => {
-      void load().catch((e: unknown) =>
-        setError(toUserMessage(e, 'Could not refresh session')),
-      );
-    },
-    auth?.token,
-  );
-
-  useEffect(() => {
-    if (view?.phase === 'complete' || view?.status === 'COMPLETED') {
-      setTab('board');
-    }
-  }, [view?.phase, view?.status]);
-
-  useEffect(() => {
-    setBid(0);
-    setForceBurn(false);
-  }, [view?.roundNumber, view?.bidderSeat, view?.phase]);
-
-  const shareUrl = useMemo(() => {
-    if (!view) return '';
-    const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
-    return `${window.location.origin}${base}/play/live?code=${view.code}`;
-  }, [view]);
-
-  async function copyLink() {
-    if (!view) return;
-    try {
-      await navigator.clipboard.writeText(shareUrl || view.code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      try {
-        await navigator.clipboard.writeText(view.code);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      } catch {
-        setError(`Code: ${view.code}`);
-      }
-    }
-  }
-
-  async function onStart() {
-    if (!id || !auth) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const data = await liveApi.start(id, auth.token);
-      setView(data);
-      setTab('play');
-      if (data.gameId) await loadBoard(data.gameId);
-    } catch (e) {
-      setError(toUserMessage(e, 'Could not start'));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function onBid() {
-    if (!id || !auth || !view) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const data = await liveApi.bid(
-        id,
-        auth.token,
-        bid,
-        forceBurn && view.forbiddenLastBid !== null,
-      );
-      setView(data);
-      if (data.gameId) await loadBoard(data.gameId);
-    } catch (e) {
-      setError(toUserMessage(e, 'Bid failed'));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function onPlay(cardKey: string) {
-    if (!id || !auth || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const data = await liveApi.play(id, auth.token, cardKey);
-      setView(data);
-      if (data.gameId) await loadBoard(data.gameId);
-    } catch (e) {
-      setError(toUserMessage(e, 'Play failed'));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function onLeave() {
-    if (!id || !auth || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await liveApi.leave(id, auth.token);
-      clearLiveAuth(id);
-      nav('/play/live');
-    } catch (e) {
-      setError(toUserMessage(e, 'Could not leave'));
-      setBusy(false);
-    }
-  }
-
-  if (loading) {
-    return <BlockedScreen title="Live game" backTo="/play/live" loading />;
-  }
+  const auth = useMemo(() => id ? loadLiveAuth(id) : null, [id]);
   if (!auth) {
     return (
-      <div className={pageFit}>
-        <div className={banner}>{error ?? 'Not seated'}</div>
-        <Link className={btnClass({ kind: 'primary' })} to="/play/live">
-          Enter code
-        </Link>
-      </div>
+      <Page title="Play online" back="/" width="narrow">
+        <Notice tone="info">Enter the game code to take a seat.</Notice>
+        <ButtonLink kind="primary" to="/play/live">Enter code</ButtonLink>
+      </Page>
+    );
+  }
+  return <Session key={auth.sessionId} auth={auth} />;
+}
+
+function Session({ auth: { sessionId: id, token, code, playerId } }: { auth: LiveAuth }) {
+  const navigate = useNavigate();
+  const load = useCallback(() => liveApi.get(id, token), [id, token]);
+  const { data: view, update: setView, error: loadError, errorStatus, refresh } = usePageData(load, 'Could not refresh game');
+  const connection = useApiStatus();
+  const ready = connection === 'ready';
+  const [board, setBoard] = useState<GameDetail | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
+  const [boardAttempt, setBoardAttempt] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<GameTab>('play');
+  const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const exiting = useRef(false);
+  const finished = view?.phase === 'complete' || view?.status === 'COMPLETED';
+  const showBoard = finished || tab === 'board';
+  const gameId = view?.gameId;
+  const watchBoard = showBoard || board !== null;
+  const bidsPlaced = view?.bids.filter((player) => player.bid !== null).length;
+
+  useSocketRoom(`live:${id}`, 'live:update', () => {
+    if (!exiting.current) void refresh();
+  }, { token, playerId: view?.me.playerId ?? playerId });
+
+  useEffect(() => {
+    // Bids and round results change the linked scoreboard. Individual cards do not.
+    setBoardError(null);
+    if (!watchBoard || !gameId || !ready) return;
+    let alive = true;
+    api.getGame(gameId).then((game) => {
+      if (!alive) return;
+      setBoard(game);
+    }).catch((e: unknown) => {
+      if (alive) setBoardError(toUserMessage(e, 'Scoreboard unavailable'));
+    });
+    return () => { alive = false; };
+  }, [watchBoard, gameId, view?.roundNumber, bidsPlaced, finished, boardAttempt, ready]);
+
+  function showFailure(e: unknown, failure: string) {
+    if (e instanceof HttpError && (e.status === 403 || e.status === 404)) {
+      void refresh();
+    } else {
+      setError(toUserMessage(e, failure));
+    }
+  }
+
+  async function act(request: () => Promise<LiveView>, failure: string) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setView(await request());
+    } catch (e) {
+      showFailure(e, failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function leave() {
+    if (busy) return;
+    exiting.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      if (!finished) await liveApi.leave(id, token);
+      clearLiveAuth(id);
+      navigate('/play/live', { replace: true });
+    } catch (e) {
+      exiting.current = false;
+      showFailure(e, 'Could not leave');
+      setBusy(false);
+    }
+  }
+
+  if (errorStatus === 403 || errorStatus === 404) {
+    return (
+      <Page title="Play online" back="/play/live" width="narrow">
+        {errorStatus === 403 ? (
+          <>
+            <Notice tone="warning">Your seat is no longer connected to game {code}.</Notice>
+            <ButtonLink kind="primary" to={`/play/live?code=${code}`} replace>Check open seats</ButtonLink>
+          </>
+        ) : <Notice tone="info">This game has closed.</Notice>}
+      </Page>
     );
   }
   if (!view) {
-    return (
-      <BlockedScreen
-        title="Live game"
-        backTo="/play/live"
-        message={error ?? 'Session not found'}
-      />
-    );
+    return <BlockedScreen title="Play online" backTo="/play/live" loading={!loadError} message={loadError} onRetry={refresh} />;
   }
-
-  if (view.status === 'LOBBY') {
-    return (
-      <LobbyView
-        view={view}
-        error={error}
-        busy={busy}
-        copied={copied}
-        onCopy={copyLink}
-        onStart={onStart}
-        onLeave={onLeave}
-        onBack={() => nav('/play/live')}
-      />
-    );
-  }
-
-  const isFinished =
-    view.phase === 'complete' || view.status === 'COMPLETED';
-
-  return (
-    <div className={gameScreen}>
-      <header className={gameTopbar}>
-        <button
-          type="button"
-          className={iconBtn}
-          onClick={() => nav('/play/live')}
-          aria-label="Back"
-        >
-          ←
-        </button>
-        {isFinished ? (
-          <div className="border-b border-line py-2 text-center font-display text-md font-650 text-grey-900">
-            Board
-          </div>
-        ) : (
-          <div className={gameTabs}>
-            <button
-              type="button"
-              className={gameTabClass(tab === 'play')}
-              onClick={() => setTab('play')}
-            >
-              Play
-            </button>
-            <button
-              type="button"
-              className={gameTabClass(tab === 'board')}
-              onClick={() => setTab('board')}
-            >
-              Board
-            </button>
-          </div>
-        )}
-        <div
-          className={iconBtnSpacer}
-          aria-hidden
-        />
-      </header>
-
-      {error && <div className={cn(banner, 'shrink-0')}>{error}</div>}
-      {view.goneCount > 0 && !isFinished && (
-        <div className={cn(bannerWarn, 'shrink-0')}>
-          {view.goneCount === 1
-            ? '1 player has left — others can reclaim their seat with the code'
-            : `${view.goneCount} players have left — others can reclaim seats with the code`}
-        </div>
-      )}
-
-      {(isFinished || tab === 'board') && (
-        <div className={cn(panelScroll, stack)}>
-          <section className={cn(card, 'flex flex-col items-center gap-2 text-center')}>
-            <div className={lobbyCodeLabel}>Game code</div>
-            <div className={lobbyCode}>{view.code}</div>
-            <div className="flex w-full flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                className={btnClass({ size: 'sm' })}
-                onClick={() => void copyLink()}
-              >
-                {copied ? 'Copied' : 'Copy link'}
-              </button>
-              <button
-                type="button"
-                className={btnClass({ kind: 'ghost', size: 'sm' })}
-                onClick={() => void onLeave()}
-                disabled={busy}
-              >
-                {isFinished ? 'Exit' : 'Leave'}
-              </button>
-              {board ? <CastScoreboardButton game={board} /> : null}
-            </div>
-          </section>
-          {board ? (
-            <Scoreboard game={board} />
-          ) : boardError ? (
-            <div className={stack}>
-              <div className={banner}>{boardError}</div>
-              {view.gameId ? (
-                <button
-                  type="button"
-                  className={btnClass({ kind: 'primary' })}
-                  onClick={() => void loadBoard(view.gameId!)}
-                >
-                  Retry
-                </button>
-              ) : null}
-            </div>
-          ) : (
-            <div className={empty}>Scoreboard loading…</div>
-          )}
-        </div>
-      )}
-
-      {!isFinished && tab === 'play' && (
-        <LivePlayTable
-          view={view}
-          bid={bid}
-          setBid={setBid}
-          forceBurn={forceBurn}
-          setForceBurn={setForceBurn}
-          busy={busy}
-          onBid={onBid}
-          onPlay={onPlay}
-        />
-      )}
-    </div>
+  const lobby = view.status === 'LOBBY';
+  const endingLobby = lobby && view.me.isHost;
+  const warning = connection === 'offline' ? `Offline · Game ${view.code}`
+    : !ready ? 'Reconnecting…'
+      : !lobby && !finished && view.goneCount > 0
+        ? `${view.goneCount} open ${view.goneCount === 1 ? 'seat' : 'seats'} · Code ${view.code}`
+        : null;
+  const connectionNotice = (
+    <>
+      {warning && (lobby || showBoard) && <Notice tone="warning">{warning}</Notice>}
+      {ready && loadError && <RetryNotice onRetry={refresh}>{loadError}</RetryNotice>}
+    </>
   );
-}
-
-function LobbyView({
-  view,
-  error,
-  busy,
-  copied,
-  onCopy,
-  onStart,
-  onLeave,
-  onBack,
-}: {
-  view: LiveView;
-  error: string | null;
-  busy: boolean;
-  copied: boolean;
-  onCopy: () => void;
-  onStart: () => void;
-  onLeave: () => void;
-  onBack: () => void;
-}) {
-  const orderedOthers = [...view.players]
-    .filter((p) => p.id !== view.me.playerId)
-    .sort((a, b) => {
-      if (a.isHost !== b.isHost) return a.isHost ? 1 : -1;
-      return a.seatIndex - b.seatIndex;
-    });
-
-  const left = orderedOthers.filter((_, i) => i % 2 === 0).slice(0, 3);
-  const right = orderedOthers.filter((_, i) => i % 2 === 1).slice(0, 3);
-
-  const presentCount = view.players.filter((p) => !p.gone).length;
-
-  return (
-    <div className={cn(gameScreen, 'min-h-0')}>
-      <header className={gameTopbar}>
-        <button type="button" className={iconBtn} onClick={onBack} aria-label="Back">
-          ←
-        </button>
-        <div className="border-b border-line py-2 text-center font-display text-md font-650 text-grey-900">
-          Waiting room
-        </div>
-        <button
-          type="button"
-          className={cn(
-            btnClass({ kind: 'ghost', size: 'sm' }),
-            'min-w-stepper justify-self-end',
-          )}
-          onClick={onLeave}
-          disabled={busy}
-        >
-          Leave
-        </button>
-      </header>
-
-      {error && <div className={cn(banner, 'shrink-0')}>{error}</div>}
-
-      <div className={cn(lobbyTable, 'overflow-y-auto')}>
-        <div className={lobbySides}>
-          <div className={lobbyCol}>
-            {padSeats(left, 3).map((p, i) => (
-              <SeatChip key={p?.id ?? `l${i}`} player={p} />
-            ))}
-          </div>
-          <div className={lobbyCenter}>
-            <div className={lobbyCodeLabel}>Game code</div>
-            <div className={lobbyCode}>{view.code}</div>
-            <button type="button" className={btnClass({ size: 'sm' })} onClick={onCopy}>
-              {copied ? 'Copied' : 'Copy link'}
-            </button>
-            {view.me.isHost ? (
-              <button
-                type="button"
-                className={btnClass({ kind: 'primary' })}
-                disabled={!view.canStart || busy}
-                onClick={onStart}
-              >
-                {busy
-                  ? 'Starting…'
-                  : view.canStart
-                    ? 'Start game'
-                    : 'Waiting for players'}
-              </button>
-            ) : (
-              <p className={cn(hint, 'm-0')}>Waiting for host to start…</p>
-            )}
-            <p className={hint}>
-              {presentCount}/{view.maxPlayers} players
-            </p>
-          </div>
-          <div className={lobbyCol}>
-            {padSeats(right, 3).map((p, i) => (
-              <SeatChip key={p?.id ?? `r${i}`} player={p} />
-            ))}
-          </div>
-        </div>
-        <div className={lobbyMe}>
-          <SeatChip player={view.players.find((p) => p.id === view.me.playerId) ?? null} me />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function padSeats(
-  list: LivePlayerPublic[],
-  n: number,
-): (LivePlayerPublic | null)[] {
-  const out: (LivePlayerPublic | null)[] = [...list];
-  while (out.length < n) out.push(null);
-  return out.slice(0, n);
-}
-
-function SeatChip({
-  player,
-  me,
-}: {
-  player: LivePlayerPublic | null;
-  me?: boolean;
-}) {
-  if (!player) {
-    return <div className="seat-chip empty-seat">Empty</div>;
-  }
-  return (
-    <div
-      className={`seat-chip ${me ? 'me' : ''} ${player.isHost ? 'host' : ''} ${player.gone ? 'gone' : ''}`}
-    >
-      <span className="seat-chip-name">{player.name}</span>
-      {player.gone ? <span className="seat-chip-tag">Gone</span> : null}
-      {!player.gone && player.isHost ? (
-        <span className="seat-chip-tag">Host</span>
-      ) : null}
-      {!player.gone && me ? <span className="seat-chip-tag">You</span> : null}
-    </div>
-  );
-}
-
-
-function LivePlayTable({
-  view,
-  bid,
-  setBid,
-  forceBurn,
-  setForceBurn,
-  busy,
-  onBid,
-  onPlay,
-}: {
-  view: LiveView;
-  bid: number;
-  setBid: (n: number) => void;
-  forceBurn: boolean;
-  setForceBurn: (v: boolean) => void;
-  busy: boolean;
-  onBid: () => void;
-  onPlay: (key: string) => void;
-}) {
-  const [bidSheetOpen, setBidSheetOpen] = useState(true);
-
-  // Re-open the bid sheet whenever it becomes (or returns to) our turn.
-  useEffect(() => {
-    if (view.isMyBidTurn) setBidSheetOpen(true);
-  }, [view.isMyBidTurn, view.bidderSeat, view.roundNumber]);
-
-  const others = view.players.filter((p) => p.id !== view.me.playerId);
-  const playBySeat = new Map(
-    view.table.plays.map((p) => [p.seat, p] as const),
-  );
-
-  const n = view.players.length;
-  const mySeat = view.me.seatIndex;
-  const orderedAway = others
-    .map((p) => ({
-      player: p,
-      rel: (p.seatIndex - mySeat + n) % n,
-    }))
-    .sort((a, b) => a.rel - b.rel);
-
-  const layout = layoutOpponents(orderedAway);
-
-  const handSize = view.handSize ?? 0;
-  const totalBid = view.bids.reduce((s, b) => s + (b.bid ?? 0), 0);
-  const tricksTaken = view.tricksPlayed ?? 0;
-  const myPlay = playBySeat.get(view.me.seatIndex) ?? null;
-  const bidding = view.phase === 'bidding';
-  const mePlayer =
-    view.players.find((p) => p.id === view.me.playerId) ?? {
-      id: view.me.playerId,
-      name: view.me.name,
-      seatIndex: view.me.seatIndex,
-      isHost: view.me.isHost,
-      gone: view.me.gone,
-    };
-
-  return (
-    <div className={livePlay}>
-      <header className={livePhaseHeader}>
-        <p className={livePhaseRow}>
-          Round {view.roundNumber}
-          <span className={phaseDot}>·</span>
-          {handSize} cards
-        </p>
-        <p className={cn(livePhaseRow, livePhaseRowMeta)}>
-          Tricks {tricksTaken}
-          {handSize > 0 ? `/${handSize}` : ''}
-          <span className={phaseDot}>·</span>
-          Bid {totalBid}
-        </p>
-      </header>
-
-      <div className={livePlayBody}>
-        <div className={cn('live-felt-wrap', liveFeltWrap)}>
-          <LiveBoard
-            view={view}
-            layout={layout}
-            playBySeat={playBySeat}
-            myPlay={myPlay}
-            mePlayer={mePlayer}
-          />
-
-          {/* Bid popup sits over the table only — hand stays fully visible below. */}
-          {view.isMyBidTurn && bidSheetOpen && (
-            <div
-              className={liveBidBackdrop}
-              onClick={() => setBidSheetOpen(false)}
-              role="presentation"
-            >
-              <div
-                className={cn(liveBidSheet, card)}
-                role="dialog"
-                aria-label="Place your bid"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className={liveBidSheetTop}>
-                  <div className={liveBidSheetTitle}>
-                    Your bid{' '}
-                    <span className={liveBidRange}>(0–{handSize})</span>
-                  </div>
-                  <button
-                    type="button"
-                    className={btnClass({ kind: 'ghost', size: 'sm' })}
-                    onClick={() => setBidSheetOpen(false)}
-                  >
-                    View board
-                  </button>
-                </div>
-                <NumberStepper
-                  value={bid}
-                  min={0}
-                  max={handSize}
-                  forbidden={view.forbiddenLastBid}
-                  onChange={setBid}
-                />
-                {view.forbiddenLastBid !== null && (
-                  <label className="inline-flex items-center gap-2 self-center min-h-tap min-w-12 cursor-pointer rounded-btn border border-line-strong bg-surface-2 px-3 text-btn-sm font-bold tracking-wide text-grey-600">
-                    <input
-                      type="checkbox"
-                      checked={forceBurn}
-                      onChange={(e) => setForceBurn(e.target.checked)}
-                    />
-                    Force burn
-                  </label>
-                )}
-                <button
-                  type="button"
-                  className={btnClass({ kind: 'primary' })}
-                  disabled={busy || bid === view.forbiddenLastBid}
-                  onClick={onBid}
-                >
-                  {busy ? '…' : `Bid ${bid}`}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {view.isMyBidTurn && !bidSheetOpen && (
-            <button
-              type="button"
-              className={cn(liveBidReopen, btnClass({ kind: 'primary' }))}
-              onClick={() => setBidSheetOpen(true)}
-            >
-              Your turn to bid
-            </button>
-          )}
-        </div>
-
-        <div className={liveMeArea}>
-          {!view.isMyBidTurn && bidding && (
-            <p className={cn(hint, liveTurnHint)}>
-              {turnWaitLabel(view, view.bidderSeat)}
-            </p>
-          )}
-
-          {view.phase === 'playing' && !view.isMyTurn && (
-            <p className={cn(hint, liveTurnHint)}>
-              {turnWaitLabel(view, view.turnSeat)}
-            </p>
-          )}
-
-          {(view.phase === 'playing' || bidding) && (
-            <div className={cn('live-hand', liveHand, bidding && 'live-hand-bidding')}>
-              {view.hand.map((c) => {
-                const legal =
-                  view.phase !== 'playing' ||
-                  !view.isMyTurn ||
-                  view.legalCardKeys.includes(c.key);
-                const canPlay =
-                  view.phase === 'playing' && view.isMyTurn && legal && !busy;
-                // During bidding, never dim the hand — players need to read cards.
-                const dimmed = view.phase === 'playing' && !canPlay;
-                return (
-                  <PlayingCard
-                    key={c.key}
-                    card={c}
-                    disabled={dimmed}
-                    onClick={canPlay ? () => onPlay(c.key) : undefined}
-                  />
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/**
- * orderedAway[0] = first seat clockwise from me (engine seat+1).
- * Clockwise around the table from me at bottom-right:
- *   up the left column (bottom = nearest = first CW), then down the right.
- * left/right arrays are top→bottom for display.
- *
- * Even tables (2/4/6p): balanced L/R with you as bottom-right seat
- *   2p → 1L 1R(you) | 4p → 2L 2R(you) | 6p → 3L 3R(you)
- */
-function layoutOpponents(
-  orderedAway: { player: LivePlayerPublic; rel: number }[],
-): {
-  left: { player: LivePlayerPublic; rel: number }[];
-  right: { player: LivePlayerPublic; rel: number }[];
-} {
-  const m = orderedAway.length;
-  if (m === 0) return { left: [], right: [] };
-
-  // Take first `leftCount` clockwise players for the left column (near me = last in list).
-  const split = (leftCount: number) => {
-    const leftCw = orderedAway.slice(0, leftCount); // nearest-first
-    const rightCw = orderedAway.slice(leftCount); // continue CW, far-to-near toward me on right
-    return {
-      left: [...leftCw].reverse(), // top → bottom
-      right: rightCw, // top → bottom
-    };
+  const openLeave = () => {
+    if (busy) return;
+    if (finished) void leave();
+    else setLeaving(true);
   };
-
-  // Opponents only — you are placed separately as bottom-right.
-  // 2p (1 opp): 1L
-  // 3p (2): 1L 1R
-  // 4p (3): 2L 1R  (+ you = 2R)
-  // 5p (4): 2L 2R
-  // 6p (5): 3L 2R  (+ you = 3R)
-  // 7p (6): 3L 3R
-  if (m === 1) return split(1);
-  if (m === 2) return split(1);
-  if (m === 3) return split(2);
-  if (m === 4) return split(2);
-  if (m === 5) return split(3);
-  return split(3);
-}
-
-/**
- * 5-column board grid:
- *   [seat-L | play-L | mid/trump | play-R | seat-R]
- * You are always bottom-right (col 5); your play slot is col 4 on that row.
- */
-function LiveBoard({
-  view,
-  layout,
-  playBySeat,
-  myPlay,
-  mePlayer,
-}: {
-  view: LiveView;
-  layout: {
-    left: { player: LivePlayerPublic; rel: number }[];
-    right: { player: LivePlayerPublic; rel: number }[];
-  };
-  playBySeat: Map<number, LiveView['table']['plays'][number]>;
-  myPlay: LiveView['table']['plays'][number] | null;
-  mePlayer: LivePlayerPublic;
-}) {
-  const showSlots = view.phase !== 'bidding';
-  // Right column includes you at the bottom
-  const sideRows = Math.max(layout.left.length, layout.right.length + 1, 1);
-  const meRow = sideRows;
-  const cells: ReactNode[] = [];
-
-  // Side rows: seat-L | play-L | (mid) | play-R | seat-R
-  for (let i = 0; i < sideRows; i++) {
-    const r = i + 1;
-    const lp = layout.left[i];
-    const rp = layout.right[i]; // undefined on me row when right is shorter
-    const isMeRow = r === meRow;
-
-    if (lp) {
-      cells.push(
-        <BoardSeat
-          key={`ls-${lp.player.id}`}
-          player={lp.player}
-          view={view}
-          style={{ gridColumn: 1, gridRow: r }}
-        />,
-      );
-      if (showSlots) {
-        cells.push(
-          <BoardPlay
-            key={`lpl-${lp.player.id}`}
-            player={lp.player}
-            view={view}
-            play={playBySeat.get(lp.player.seatIndex) ?? null}
-            style={{ gridColumn: 2, gridRow: r }}
-          />,
-        );
-      }
-    }
-
-    if (isMeRow) {
-      if (showSlots) {
-        cells.push(
-          <BoardPlay
-            key="my-play"
-            player={mePlayer}
-            view={view}
-            play={myPlay}
-            me
-            style={{ gridColumn: 4, gridRow: r }}
-          />,
-        );
-      }
-      cells.push(
-        <BoardSeat
-          key="me"
-          player={mePlayer}
-          view={view}
-          me
-          style={{ gridColumn: 5, gridRow: r }}
-        />,
-      );
-    } else if (rp) {
-      if (showSlots) {
-        cells.push(
-          <BoardPlay
-            key={`rpl-${rp.player.id}`}
-            player={rp.player}
-            view={view}
-            play={playBySeat.get(rp.player.seatIndex) ?? null}
-            style={{ gridColumn: 4, gridRow: r }}
-          />,
-        );
-      }
-      cells.push(
-        <BoardSeat
-          key={`rs-${rp.player.id}`}
-          player={rp.player}
-          view={view}
-          style={{ gridColumn: 5, gridRow: r }}
-        />,
-      );
-    }
-  }
-
-  // Trump + status spans all side rows in the center
-  cells.push(
-    <div
-      key="mid"
-      className={cn('board-mid', boardMid)}
-      style={{ gridColumn: 3, gridRow: `1 / span ${sideRows}` }}
-    >
-      <BoardTrump view={view} />
-      <TrickStatus view={view} />
-    </div>,
-  );
-
-  return (
-    <div
-      className={`live-board players-${view.players.length}`}
-      style={
-        {
-          '--board-rows': sideRows,
-        } as CSSProperties
-      }
-    >
-      {cells}
-    </div>
-  );
-}
-
-function BoardTrump({ view }: { view: LiveView }) {
-  if (!view.trumpCard && !view.trumpSuit) return null;
-  return (
-    <div className={cn('board-trump', boardTrump)}>
-      <span className={cn('board-trump-label', boardTrumpLabel)}>Trump</span>
-      {view.trumpCard ? (
-        <PlayingCard
-          card={{
-            key: `${view.trumpCard.r}${view.trumpCard.s}`,
-            rank: view.trumpCard.r,
-            suit: view.trumpCard.s,
-          }}
-          compact
-        />
-      ) : (
-        <span className={boardTrumpSuit}>{trumpLabel(view.trumpSuit)}</span>
-      )}
-    </div>
-  );
-}
-
-function BoardSeat({
-  player,
-  view,
-  me,
-  style,
-}: {
-  player: LivePlayerPublic;
-  view: LiveView;
-  me?: boolean;
-  style: CSSProperties;
-}) {
-  const active = isActiveSeat(view, player.seatIndex);
-  return (
-    <div
-      className={`board-seat ${me ? 'is-me' : ''} ${active ? 'active-turn' : ''} ${player.gone ? 'gone' : ''}`}
-      style={style}
-    >
-      <SeatInfo player={player} view={view} me={me} />
-    </div>
-  );
-}
-
-function BoardPlay({
-  player,
-  view,
-  play,
-  me,
-  style,
-}: {
-  player: LivePlayerPublic;
-  view: LiveView;
-  play: LiveView['table']['plays'][number] | null;
-  me?: boolean;
-  style: CSSProperties;
-}) {
-  const winner =
-    view.table.complete && view.table.winnerSeat === player.seatIndex;
-  return (
-    <div
-      className={`board-play trick-slot ${play ? 'has-card' : 'is-empty'} ${winner ? 'winner' : ''} ${me ? 'is-me' : ''}`}
-      style={style}
-      title={player.name}
-      aria-hidden={play ? undefined : true}
-    >
-      {play ? <PlayingCard card={play.card} compact /> : null}
-    </div>
-  );
-}
-
-function TrickStatus({ view }: { view: LiveView }) {
-  if (view.phase === 'bidding') {
-    return <span className={trickEmpty}>Bidding…</span>;
-  }
-  const hasPlays = view.table.plays.length > 0;
-  const winnerSeat = view.table.complete ? view.table.winnerSeat : null;
-  if (!hasPlays) {
-    return (
-      <span className={trickEmpty}>
-        {view.isMyTurn ? 'Your lead' : 'Waiting for lead'}
-      </span>
-    );
-  }
-  if (view.table.complete && winnerSeat != null) {
-    return (
-      <span className={trickWinnerLabel}>
-        {view.players.find((p) => p.seatIndex === winnerSeat)?.name ?? 'Player'}{' '}
-        takes it
-      </span>
-    );
-  }
-  return (
-    <span className={trickCount}>
-      {view.table.plays.length}/{view.players.length}
-    </span>
-  );
-}
-
-function SeatInfo({
-  player,
-  view,
-  me,
-}: {
-  player: LivePlayerPublic;
-  view: LiveView;
-  me?: boolean;
-}) {
-  const label = me ? `${player.name} (you)` : player.name;
-  return (
-    <div className={`seat-chip ${me ? 'me' : ''} ${player.gone ? 'gone' : ''}`}>
-      <span className="seat-chip-name" title={label}>
-        {label}
-      </span>
-      {player.gone ? (
-        <span className="seat-chip-tag">Gone</span>
-      ) : (
-        <BidTricksBadge view={view} playerId={player.id} />
-      )}
-    </div>
-  );
-}
-
-function turnWaitLabel(view: LiveView, seat: number | null): string {
-  const p = view.players.find((x) => x.seatIndex === seat);
-  if (!p) return 'Waiting…';
-  if (p.gone) return `Waiting for someone to claim ${p.name}…`;
-  return `Waiting for ${p.name}…`;
-}
-
-/** n = tricks taken, m = bid. Mobile shows compact n/m; desktop keeps labeled stats. */
-function BidTricksBadge({
-  view,
-  playerId,
-}: {
-  view: LiveView;
-  playerId: string;
-}) {
-  const row = view.bids.find((b) => b.playerId === playerId);
-  if (!row) return null;
-  const bidVal = row.bid;
-  const tricks = row.tricksTaken;
-  const playing = view.phase === 'playing' || view.phase === 'trick_reveal';
-
-  const n = tricks ?? 0;
-  const m = bidVal == null ? '…' : bidVal;
-  const compact = `${n}/${m}`;
-  const aria = `Tricks ${n} of bid ${bidVal == null ? 'pending' : bidVal}`;
-
-  if (view.phase === 'bidding') {
-    return (
-      <>
-        <span className="seat-nm" aria-label={aria}>
-          {compact}
-        </span>
-        <span className="seat-stats seat-stats-full">
-          <span className="seat-stat">
-            <span className="seat-stat-label">Bid</span>
-            <span className="seat-stat-value">
-              {bidVal == null ? '…' : bidVal}
-            </span>
-          </span>
-        </span>
-      </>
-    );
-  }
-
-  if (!playing && bidVal == null && tricks == null) return null;
+  const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+  const invite = `${window.location.origin}${base}/play/live?code=${view.code}`;
+  const copyButton = <CopyLinkButton size="sm" href={invite} />;
+  const refreshBoard = () => setBoardAttempt((n) => n + 1);
 
   return (
     <>
-      <span className="seat-nm" aria-label={aria}>
-        {compact}
-      </span>
-      <span className="seat-stats seat-stats-full">
-        <span className="seat-stat">
-          <span className="seat-stat-label">Tricks</span>
-          <span className="seat-stat-value">{tricks ?? 0}</span>
-        </span>
-        <span className="seat-stat">
-          <span className="seat-stat-label">Bid</span>
-          <span className="seat-stat-value">{bidVal ?? '—'}</span>
-        </span>
-      </span>
+      {lobby ? (
+        <Page
+          title="Waiting room"
+          width="wide"
+          error={error}
+          actions={
+            <Button kind="ghost" disabled={busy} onClick={openLeave}>
+              <LogOut size={18} aria-hidden /> Leave
+            </Button>
+          }
+        >
+          {connectionNotice}
+          <div className="grid shrink-0 gap-4 tablet:grid-cols-2 tablet:items-start desktop:gap-6 phone-land:grid-cols-2 phone-land:items-start">
+            <div className={cn(stack, 'tablet:sticky tablet:top-0 phone-land:sticky phone-land:top-0')}>
+              <section className="flex flex-col items-center gap-3 rounded-card bg-felt p-6 text-card-face desktop:py-10 phone-land:gap-2 phone-land:p-4">
+                <h2 className="font-sans text-label font-medium text-mint">Game code</h2>
+                <p className="mb-1 font-display text-5xl leading-none font-semibold tracking-widest tabular-nums desktop:text-6xl phone-land:text-4xl">{view.code}</p>
+                {copyButton}
+              </section>
+              {view.me.isHost ? (
+                <Button
+                  block
+                  kind="primary"
+                  disabled={!view.canStart || busy || !ready}
+                  onClick={() => act(() => liveApi.start(id, token), 'Could not start game')}
+                >
+                  {busy ? 'Starting…' : view.canStart ? 'Start game' : 'Waiting for players'}
+                </Button>
+              ) : <p className={cn(hint, 'text-center')}>Waiting for the host to start…</p>}
+            </div>
+            <Panel
+              title="Players"
+              icon={UsersRound}
+              action={<span className={hint}>{view.players.filter((p) => !p.gone).length}/{view.maxPlayers}</span>}
+            >
+              <ol aria-live="polite" className="@container">
+                {view.players.map((p) => (
+                  <li key={p.id} className="flex min-h-13 items-center gap-3 border-t border-line py-1.5 phone-land:min-h-10 phone-land:py-1 @max-tile:gap-1.5">
+                    <span className={cn(
+                      'grid size-8 shrink-0 place-items-center rounded-full text-label font-650',
+                      p.isHost ? 'bg-parchment text-warn' : 'bg-mint text-accent',
+                    )}>
+                      {p.isHost ? <Crown size={17} aria-hidden /> : p.seatIndex + 1}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-semibold" title={p.name}>{p.name}</span>
+                    {p.id === view.me.playerId && <span className="text-meta font-semibold text-accent">You</span>}
+                    {p.isHost && <span className={cn(hint, '@max-tile:sr-only')}>Host</span>}
+                    {p.gone && <span className="text-meta text-warn">Left</span>}
+                  </li>
+                ))}
+              </ol>
+            </Panel>
+          </div>
+        </Page>
+      ) : (
+        <div className={gameScreen}>
+          <GameHeader back={openLeave} tab={finished ? 'board' : tab} onChange={setTab} canPlay={!finished} board={board} />
+          {connectionNotice}
+          {error && !leaving && <Notice>{error}</Notice>}
+          {ready && watchBoard && boardError && (
+            <RetryNotice onRetry={refreshBoard}>{boardError}</RetryNotice>
+          )}
+          {showBoard ? (
+            <div className={cn(panelScroll, stack)}>
+              {!finished && (
+                <div className={cn(panel, row, 'shrink-0 flex-wrap px-3 py-2 desktop:px-5')}>
+                  <h1 className="mr-auto font-display text-2xl tracking-wide tabular-nums">
+                    <span className="sr-only">Game code </span>{view.code}
+                  </h1>
+                  {copyButton}
+                  <Button kind="ghost" size="sm" onClick={openLeave} disabled={busy}>Leave</Button>
+                </div>
+              )}
+              {board && (
+                <Scoreboard
+                  game={board}
+                  standingsAction={finished && board.status === 'COMPLETED' && <ShareGameButton game={board} />}
+                />
+              )}
+              {!board && !boardError && ready && (view.gameId
+                ? <PageLoading label="Loading scoreboard…" onRetry={refreshBoard} />
+                : <Notice>No scoreboard for this game.</Notice>)}
+            </div>
+          ) : (
+            <LivePlayTable
+              view={view}
+              busy={busy}
+              connected={ready}
+              warning={warning}
+              onBid={(bid, burn) => act(() => liveApi.bid(id, token, bid, burn), 'Bid failed')}
+              onPlay={(card) => act(() => liveApi.play(id, token, card), 'Play failed')}
+            />
+          )}
+        </div>
+      )}
+      {leaving && (
+        <Dialog title={endingLobby ? 'End waiting room?' : 'Leave game?'} busy={busy} onClose={() => setLeaving(false)}>
+          {error && <Notice>{error}</Notice>}
+          <p>{endingLobby ? 'This closes the room for everyone.'
+            : lobby ? 'You can rejoin with the game code.'
+              : `Your seat will open up. Use code ${view.code} to take it back if it’s still open.`}</p>
+          <div className="flex justify-end gap-2">
+            <Button disabled={busy} kind="ghost" onClick={() => setLeaving(false)}>Stay</Button>
+            <Button disabled={busy} kind="danger" onClick={leave}>
+              {busy ? 'Leaving…' : endingLobby ? 'End room' : 'Leave game'}
+            </Button>
+          </div>
+        </Dialog>
+      )}
     </>
   );
-}
-
-function isActiveSeat(view: LiveView, seat: number): boolean {
-  if (view.phase === 'bidding') return view.bidderSeat === seat;
-  if (view.phase === 'playing') return view.turnSeat === seat;
-  return false;
 }

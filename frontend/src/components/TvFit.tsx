@@ -77,9 +77,8 @@ export function TvFit({ layoutKey, children }: Props) {
     const inner = innerRef.current;
     if (!outer || !inner) return;
 
-    const { naturalW, naturalH } = measureTvNaturalSize(inner);
-
     const apply = () => {
+      const { naturalW, naturalH } = measureTvNaturalSize(inner);
       const next = computeTvFit(
         naturalW,
         naturalH,
@@ -93,10 +92,12 @@ export function TvFit({ layoutKey, children }: Props) {
     apply();
     const ro = new ResizeObserver(apply);
     ro.observe(outer);
+    document.fonts.addEventListener('loadingdone', apply);
     window.addEventListener('resize', apply);
     window.addEventListener('orientationchange', apply);
     return () => {
       ro.disconnect();
+      document.fonts.removeEventListener('loadingdone', apply);
       window.removeEventListener('resize', apply);
       window.removeEventListener('orientationchange', apply);
     };

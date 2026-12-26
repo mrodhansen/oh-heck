@@ -3,28 +3,44 @@ import { httpRequest } from '../api/http';
 import type {
   GameDetail,
   GameSummary,
+  RoundDetail,
   StatsResponse,
   TournamentDetail,
   TournamentSummary,
 } from '../api';
 import {
-  cacheGame,
-  cacheTournament,
+  applyServerUpdates,
   clearGameCache,
-  GAME_OUTBOX_TYPES,
-  getAllCachedGames,
   getAllCachedTournaments,
+  getCachedGame,
   kvSet,
   outboxAdd,
   outboxAll,
   outboxCount,
-  outboxRemove,
-  TOURNAMENT_OUTBOX_TYPES,
+  pendingGameId,
+  pendingTournamentId,
+  type LocalChange,
   type OutboxOp,
 } from './db';
-import { toSummary } from './localEngine';
+import { gameIdsWithPendingOps, readGameList, saveGameList } from './gameList';
 import { toTournamentSummary } from './localTournament';
 import { newId } from './rules';
+import { playsFromRound } from './superPlay';
+
+const MAX_SYNC_OPERATIONS = 100;
+const syncPath: Record<OutboxOp['type'], '/games/sync' | '/tournaments/sync'> = {
+  createGame: '/games/sync',
+  setBids: '/games/sync',
+  setTricks: '/games/sync',
+  updateRound: '/games/sync',
+  updateNotes: '/games/sync',
+  setSuperPlay: '/games/sync',
+  createTournament: '/tournaments/sync',
+  addTournamentPlayer: '/tournaments/sync',
+  removeTournamentPlayer: '/tournaments/sync',
+  seatTournament: '/tournaments/sync',
+  startTournamentTable: '/tournaments/sync',
+};
 
 let flushChain: Promise<void> = Promise.resolve();
 let lastSyncError: string | null = null;
@@ -52,126 +68,123 @@ export async function clearLocalGameCache(): Promise<void> {
   emit();
 }
 
-export function isOnline(): boolean {
-  return typeof navigator !== 'undefined' ? navigator.onLine : true;
-}
-
-export { isApiReady } from '../api/health';
-
-export async function gameIdsWithPendingOps(): Promise<Set<string>> {
-  const ops = await outboxAll();
-  const ids = new Set<string>();
-  for (const op of ops) {
-    if (op.type === 'createGame') {
-      ids.add(op.payload.id);
-    } else if (op.type === 'startTournamentTable') {
-      ids.add(op.payload.gameId);
-    } else if (
-      op.type === 'setBids' ||
-      op.type === 'setTricks' ||
-      op.type === 'updateRound' ||
-      op.type === 'updateNotes' ||
-      op.type === 'setSuperPlay'
-    ) {
-      ids.add(op.payload.gameId);
-    }
-  }
-  return ids;
-}
+export { isApiReady, isOnline } from '../api/health';
 
 export async function tournamentIdsWithPendingOps(): Promise<Set<string>> {
   const ops = await outboxAll();
-  const ids = new Set<string>();
-  for (const op of ops) {
-    if (op.type === 'createTournament') {
-      ids.add(op.payload.id);
-    } else if (
-      op.type === 'addTournamentPlayer' ||
-      op.type === 'removeTournamentPlayer' ||
-      op.type === 'seatTournament' ||
-      op.type === 'startTournamentTable'
-    ) {
-      ids.add(op.payload.tournamentId);
-    }
-  }
-  return ids;
+  return new Set(ops.map(pendingTournamentId).filter((id) => id !== null));
 }
 
-type SyncResultRow =
-  | { ok: true; type: string; data?: object }
-  | { ok: false; type: string; error?: string };
+function isGameDetail(value: unknown): value is GameDetail {
+  return !!value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' &&
+    'players' in value && Array.isArray(value.players) && 'rounds' in value && Array.isArray(value.rounds) &&
+    'standings' in value && Array.isArray(value.standings);
+}
+
+function isTournamentDetail(value: unknown): value is TournamentDetail {
+  return !!value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' &&
+    'players' in value && Array.isArray(value.players) && 'tables' in value && Array.isArray(value.tables) &&
+    'status' in value;
+}
 
 async function postSyncBatch(
   path: string,
   ops: OutboxOp[],
-): Promise<{ doneIds: string[]; error?: string }> {
+): Promise<{ flushed: number; error?: string; rejected?: boolean }> {
   const body = {
     operations: ops.map((o) => ({ type: o.type, payload: o.payload })),
   };
-  const res = await httpRequest<{ results: SyncResultRow[] }>(path, {
+  const res = await httpRequest<unknown>(path, {
     method: 'POST',
     body: JSON.stringify(body),
   });
 
-  if (!Array.isArray(res.results) || res.results.length === 0) {
-    return { doneIds: [], error: 'Sync returned no results' };
+  if (!res || typeof res !== 'object' || !('results' in res) || !Array.isArray(res.results) || !res.results.length) {
+    return { flushed: 0, error: 'Sync returned no results' };
   }
 
-  const doneIds: string[] = [];
+  // Each operation returns a full snapshot. Only the last one for each
+  // confirmed game or tournament belongs in the cache.
+  const games = new Map<string, GameDetail>();
+  const tournaments = new Map<string, TournamentDetail>();
+  const confirmed: string[] = [];
   let error: string | undefined;
-  for (let i = 0; i < res.results.length; i++) {
-    const r = res.results[i];
-    if (r.ok) {
-      doneIds.push(ops[i]!.id);
-      await cacheSyncResultData(r.data);
-    } else {
-      error = r.error ?? 'Sync failed';
+  let rejected = false;
+  for (const op of ops) {
+    const row: unknown = res.results[confirmed.length];
+    if (!row || typeof row !== 'object' || !('type' in row) || row.type !== op.type || !('ok' in row)) {
+      error = 'Sync incomplete or out of order';
       break;
     }
-  }
-
-  if (!error && doneIds.length < ops.length) {
-    error = 'Sync incomplete';
-  }
-
-  return { doneIds, error };
-}
-
-function isGameDetail(value: object): value is GameDetail {
-  return 'id' in value && 'players' in value && 'rounds' in value;
-}
-
-function isTournamentDetail(value: object): value is TournamentDetail {
-  return (
-    'id' in value &&
-    'players' in value &&
-    'tables' in value &&
-    'status' in value
-  );
-}
-
-async function cacheSyncResultData(data: object | undefined): Promise<void> {
-  if (!data) return;
-
-  if ('tournament' in data && 'game' in data) {
-    const pair = data as { tournament: object; game: object };
-    if (isTournamentDetail(pair.tournament)) {
-      await cacheTournament(pair.tournament);
+    if (row.ok !== true || !('data' in row)) {
+      rejected = row.ok === false;
+      error = 'error' in row && typeof row.error === 'string' && row.error ? row.error : 'Sync failed';
+      break;
     }
-    if (isGameDetail(pair.game)) {
-      await cacheGame(pair.game);
+    const { data } = row;
+    if (op.type === 'startTournamentTable') {
+      if (!data || typeof data !== 'object' ||
+        !('game' in data) || !isGameDetail(data.game) || data.game.id !== op.payload.gameId ||
+        !('tournament' in data) || !isTournamentDetail(data.tournament) || data.tournament.id !== op.payload.tournamentId) {
+        error = 'Tournament table sync mismatch';
+        break;
+      }
+      tournaments.set(data.tournament.id, data.tournament);
+      games.set(data.game.id, data.game);
+    } else if (isGameDetail(data) && data.id === pendingGameId(op)) {
+      games.set(data.id, data);
+    } else if (isTournamentDetail(data) && data.id === pendingTournamentId(op)) {
+      tournaments.set(data.id, data);
+    } else {
+      error = 'Sync result mismatch';
+      break;
     }
-    return;
+    confirmed.push(op.id);
   }
+  if (confirmed.length) {
+    await applyServerUpdates({ confirmed, games: games.values(), tournaments: tournaments.values() });
+  }
+  return { flushed: confirmed.length, error, rejected };
+}
 
-  if (isGameDetail(data)) {
-    await cacheGame(data);
-    return;
+function sameCompletedRound(local: RoundDetail, saved: RoundDetail) {
+  if (!local.complete || !saved.complete || saved.handSize !== local.handSize ||
+    saved.forceBurn !== local.forceBurn || saved.entries.length !== local.entries.length ||
+    saved.trumpCard?.s !== local.trumpCard?.s || saved.trumpCard?.r !== local.trumpCard?.r) return false;
+  for (const entry of local.entries) {
+    const other = saved.entries.find((e) => e.playerId === entry.playerId);
+    if (!other || other.bid !== entry.bid || other.tricksTaken !== entry.tricksTaken ||
+      other.points !== entry.points) return false;
   }
+  const plays = playsFromRound(local);
+  const recorded = playsFromRound(saved);
+  return recorded.length === plays.length && plays.every(({ playerId, s, r }, i) =>
+    recorded[i].playerId === playerId && recorded[i].s === s && recorded[i].r === r);
+}
 
-  if (isTournamentDetail(data)) {
-    await cacheTournament(data);
+// The server can finish a round and lose the connection before replying.
+// It rejects a second submission for an old round. Only acknowledge the
+// consecutive changes whose complete results we can verify on the server.
+async function confirmSavedRounds(ops: OutboxOp[]): Promise<number> {
+  const first = ops[0].payload;
+  if (!('roundNumber' in first)) return 0;
+  const local = await getCachedGame<GameDetail>(first.gameId);
+  if (!local || !local.rounds.some((r) => r.number === first.roundNumber && r.complete)) return 0;
+  const saved = await httpRequest<unknown>(`/games/${first.gameId}`, { cache: 'no-store' });
+  if (!isGameDetail(saved) || saved.id !== local.id || saved.playMode !== 'IN_PERSON' ||
+    saved.superScorer !== local.superScorer || saved.players.length !== local.players.length ||
+    !local.players.every((p) => saved.players.some((s) => s.id === p.id && s.seatIndex === p.seatIndex))) return 0;
+
+  const confirmed: string[] = [];
+  for (const { id, payload } of ops) {
+    if (!('roundNumber' in payload) || payload.gameId !== saved.id) break;
+    const round = local.rounds.find((r) => r.number === payload.roundNumber);
+    const remote = saved.rounds.find((r) => r.number === payload.roundNumber);
+    if (!round || !remote || !sameCompletedRound(round, remote)) break;
+    confirmed.push(id);
   }
+  if (confirmed.length) await applyServerUpdates({ confirmed, games: [saved] });
+  return confirmed.length;
 }
 
 export async function flushOutbox(): Promise<{
@@ -186,56 +199,39 @@ export async function flushOutbox(): Promise<{
     if (ops.length === 0) return { flushed: 0 };
 
     emit();
+    let flushed = 0;
     try {
-      const allDone: string[] = [];
       let error: string | undefined;
-      let i = 0;
-
-      while (i < ops.length) {
-        const head = ops[i]!;
-        const isTournament = isTournamentOpType(head.type);
-        const isGame = isGameOpType(head.type);
-        if (!isTournament && !isGame) {
-          error = `Unknown outbox op type: ${head.type}`;
+      while (flushed < ops.length) {
+        const path = syncPath[ops[flushed].type];
+        if (!path) {
+          error = `Unknown outbox op type: ${ops[flushed].type}`;
           break;
         }
 
-        const batch: OutboxOp[] = [];
-        while (i < ops.length) {
-          const op = ops[i]!;
-          if (isTournament && !isTournamentOpType(op.type)) break;
-          if (isGame && !isGameOpType(op.type)) break;
-          batch.push(op);
-          i += 1;
+        let end = flushed + 1;
+        while (end < ops.length && end - flushed < MAX_SYNC_OPERATIONS && syncPath[ops[end].type] === path) {
+          end += 1;
         }
 
-        const path = isTournament ? '/tournaments/sync' : '/games/sync';
-        const result = await postSyncBatch(path, batch);
-        allDone.push(...result.doneIds);
+        const result = await postSyncBatch(path, ops.slice(flushed, end));
+        flushed += result.flushed;
+        if (result.rejected) {
+          const verified = await confirmSavedRounds(ops.slice(flushed, end));
+          if (verified > 0) {
+            flushed += verified;
+            continue;
+          }
+        }
         if (result.error) {
           error = result.error;
           break;
         }
       }
 
-      if (allDone.length) await outboxRemove(allDone);
+      lastSyncError = error ?? null;
 
-      if (error) {
-        lastSyncError = error;
-      } else {
-        lastSyncError = null;
-      }
-
-      const cachedGames = await getAllCachedGames<GameDetail>();
-      await kvSet(
-        'gameList',
-        cachedGames
-          .map(toSummary)
-          .sort(
-            (a, b) =>
-              new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-          ),
-      );
+      await saveGameList(await readGameList(undefined, gameIdsWithPendingOps(ops)));
 
       const cachedTourneys = await getAllCachedTournaments<TournamentDetail>();
       await kvSet(
@@ -248,11 +244,11 @@ export async function flushOutbox(): Promise<{
           ),
       );
 
-      return { flushed: allDone.length, error };
+      return { flushed, error };
     } catch (e) {
       const error = e instanceof Error ? e.message : 'Sync failed';
       lastSyncError = error;
-      return { flushed: 0, error };
+      return { flushed, error };
     } finally {
       emit();
     }
@@ -268,32 +264,20 @@ export async function flushOutbox(): Promise<{
 
 export async function pullFromServer(): Promise<void> {
   if (!isApiReady()) return;
-  const pendingGames = await gameIdsWithPendingOps();
+  const pendingGames = gameIdsWithPendingOps(await outboxAll());
   const pendingTourneys = await tournamentIdsWithPendingOps();
   try {
     const list = await httpRequest<GameSummary[]>('/games');
-    const localGames = await getAllCachedGames<GameDetail>();
-    const byId = new Map(list.map((g) => [g.id, g]));
-    for (const g of localGames) {
-      if (pendingGames.has(g.id) || !byId.has(g.id)) {
-        byId.set(g.id, toSummary(g));
-      }
-    }
-    await kvSet(
-      'gameList',
-      [...byId.values()].sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      ),
-    );
+    await saveGameList(await readGameList(list));
 
     const warm = list
       .filter((g) => g.status !== 'COMPLETED' && !pendingGames.has(g.id))
       .slice(0, 10);
     for (const g of warm) {
+      if (!isApiReady()) return;
       try {
         const detail = await httpRequest<GameDetail>(`/games/${g.id}`);
-        if (!pendingGames.has(detail.id)) await cacheGame(detail);
+        await applyServerUpdates({ games: [detail] });
       } catch {
         /* single warm failure OK */
       }
@@ -334,18 +318,20 @@ export async function pullFromServer(): Promise<void> {
         .filter((t) => t.status !== 'COMPLETED' && !pendingTourneys.has(t.id))
         .slice(0, 10);
       for (const row of warmT) {
+        if (!isApiReady()) return;
         try {
           const detail = await httpRequest<TournamentDetail>(
             `/tournaments/${row.id}`,
           );
           if (pendingTourneys.has(detail.id)) continue;
-          await cacheTournament(detail);
+          await applyServerUpdates({ tournaments: [detail] });
           for (const tb of detail.tables) {
+            if (!isApiReady()) return;
             if (!tb.gameId || pendingGames.has(tb.gameId)) continue;
             if (tb.status === 'COMPLETED') continue;
             try {
               const g = await httpRequest<GameDetail>(`/games/${tb.gameId}`);
-              if (!pendingGames.has(g.id)) await cacheGame(g);
+              await applyServerUpdates({ games: [g] });
             } catch {
               /* warm table game optional */
             }
@@ -384,40 +370,7 @@ export function startSyncListeners(): void {
   }, 20_000);
 }
 
-export async function enqueue(
-  op: Omit<OutboxOp, 'id' | 'createdAt'>,
-): Promise<void> {
-  if (op.type === 'setSuperPlay' && 'gameId' in op.payload && 'roundNumber' in op.payload) {
-    const gameId = op.payload.gameId;
-    const roundNumber = op.payload.roundNumber;
-    const existing = await outboxAll();
-    const stale = existing.filter(
-      (row) =>
-        row.type === 'setSuperPlay' &&
-        row.payload.gameId === gameId &&
-        row.payload.roundNumber === roundNumber,
-    );
-    if (stale.length) {
-      await outboxRemove(stale.map((row) => row.id));
-    }
-  }
-  const full = {
-    ...op,
-    id: newId(),
-    createdAt: new Date().toISOString(),
-  } as OutboxOp;
-  await outboxAdd(full);
+export async function enqueue(change: LocalChange): Promise<void> {
+  await outboxAdd({ ...change.operation, id: newId(), createdAt: new Date().toISOString() }, change);
   emit();
-}
-
-function isTournamentOpType(
-  type: OutboxOp['type'],
-): type is import('./db').TournamentOutboxType {
-  return TOURNAMENT_OUTBOX_TYPES.has(type as import('./db').TournamentOutboxType);
-}
-
-function isGameOpType(
-  type: OutboxOp['type'],
-): type is import('./db').GameOutboxType {
-  return GAME_OUTBOX_TYPES.has(type as import('./db').GameOutboxType);
 }

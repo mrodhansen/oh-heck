@@ -1,7 +1,10 @@
-import { rankLabel, suitGlyph } from '../live/cards';
+import { useState } from 'react';
+import { Undo2 } from 'lucide-react';
+import { isRed, rankLabel, suitName } from '../live/cards';
 import { RANKS, SUITS, cardKey } from '../offline/superPlay';
-import type { Rank, Suit } from '../types/cards';
-import { cn } from '../ui';
+import type { CardJson, Rank, Suit } from '../types/cards';
+import { cn, selectedChoice } from '../ui';
+import { Pip } from './GameArt';
 
 type Props = {
   selectedRank: Rank | null;
@@ -10,10 +13,36 @@ type Props = {
   disabled?: boolean;
   onSelectRank: (rank: Rank) => void;
   onSelectSuit: (suit: Suit) => void;
+  onUndo?: () => void;
 };
 
 const pickerBtn =
-  'flex-1 min-h-11 min-w-0 cursor-pointer rounded-btn border font-display disabled:cursor-not-allowed disabled:opacity-35';
+  'flex min-h-tap min-w-0 flex-1 cursor-pointer items-center justify-center rounded-btn border font-display transition-colors disabled:cursor-not-allowed disabled:opacity-35 desktop:min-h-14 phone-land:min-h-10';
+
+export function CardEntry({ usedKeys, saving, onPick, onUndo }: {
+  usedKeys: ReadonlySet<string>;
+  saving: boolean;
+  onPick: (card: CardJson) => void;
+  onUndo?: () => void;
+}) {
+  const [rank, setRank] = useState<Rank | null>(null);
+  const [suit, setSuit] = useState<Suit | null>(null);
+  return (
+    <CardPicker
+      selectedRank={rank}
+      selectedSuit={saving ? suit : null}
+      usedKeys={usedKeys}
+      disabled={saving}
+      onUndo={onUndo}
+      onSelectRank={setRank}
+      onSelectSuit={(next) => {
+        if (!rank || saving) return;
+        setSuit(next);
+        onPick({ s: next, r: rank });
+      }}
+    />
+  );
+}
 
 export function CardPicker({
   selectedRank,
@@ -22,12 +51,13 @@ export function CardPicker({
   disabled,
   onSelectRank,
   onSelectSuit,
+  onUndo,
 }: Props) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="@container flex flex-col gap-4 short-play:gap-2">
       <div
-        className="flex flex-nowrap gap-1.5 portrait:grid portrait:grid-cols-7"
-        role="radiogroup"
+        className="grid grid-cols-7 gap-1.5 max-small:gap-1 phone-land:gap-1 phone-land:@max-tile:gap-0.5"
+        role="group"
         aria-label="Rank"
       >
         {RANKS.map((rank) => {
@@ -38,15 +68,14 @@ export function CardPicker({
             <button
               key={rank}
               type="button"
-              role="radio"
-              aria-checked={selectedRank === rank}
+              aria-pressed={selectedRank === rank}
               disabled={disabled || allUsed}
               className={cn(
                 pickerBtn,
-                'flex items-center justify-center py-1 text-btn-sm font-bold leading-tight text-grey-900 portrait:text-btn',
+                'text-lg leading-tight font-semibold text-grey-900 desktop:text-xl',
                 selectedRank === rank
-                  ? 'border-grey-800 bg-sand-100 shadow-inset-sel'
-                  : 'border-line-strong bg-surface',
+                  ? selectedChoice
+                  : 'border-line bg-surface hover:enabled:border-accent',
               )}
               onClick={() => onSelectRank(rank)}
             >
@@ -54,35 +83,44 @@ export function CardPicker({
             </button>
           );
         })}
+        {onUndo && (
+          <button
+            type="button"
+            className={cn(pickerBtn, 'border-mint-line bg-mint text-accent hover:border-accent')}
+            onClick={onUndo}
+            aria-label="Undo"
+            title="Undo"
+            disabled={disabled}
+          >
+            <Undo2 size={18} aria-hidden />
+          </button>
+        )}
       </div>
-      <div className="flex gap-1.5" role="radiogroup" aria-label="Suit">
+      <div className="flex gap-1.5" role="group" aria-label="Suit">
         {SUITS.map((suit) => {
-          const key = selectedRank ? cardKey({ s: suit, r: selectedRank }) : '';
-          const used = selectedRank != null && usedKeys.has(key);
-          const red = suit === 'H' || suit === 'D';
+          const used = selectedRank != null && usedKeys.has(cardKey({ s: suit, r: selectedRank }));
           return (
             <button
               key={suit}
               type="button"
-              role="radio"
-              aria-checked={selectedSuit === suit}
+              aria-label={selectedRank ? `${rankLabel(selectedRank)} of ${suitName[suit]}` : suitName[suit]}
               className={cn(
                 pickerBtn,
-                'flex items-center justify-center gap-1 text-2xl',
-                red ? 'text-danger' : 'text-grey-900',
+                'gap-1 text-2xl',
+                isRed(suit) ? 'text-danger' : 'text-grey-900',
                 selectedSuit === suit
-                  ? 'border-grey-800 bg-sand-100 shadow-inset-sel'
-                  : 'border-line-strong bg-surface',
+                  ? selectedChoice
+                  : 'border-line bg-surface hover:enabled:border-accent',
               )}
               disabled={disabled || !selectedRank || used}
               onClick={() => onSelectSuit(suit)}
             >
               {selectedRank ? (
-                <span className="text-btn font-bold">
+                <span className="text-lg font-semibold">
                   {rankLabel(selectedRank)}
                 </span>
               ) : null}
-              <span>{suitGlyph(suit)}</span>
+              <Pip suit={suit} className="size-5 desktop:size-6" />
             </button>
           );
         })}

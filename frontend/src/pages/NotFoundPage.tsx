@@ -1,11 +1,9 @@
-import { BlockedScreen } from '../components/BlockedScreen';
+import { ButtonLink, Page } from '../ui';
 
 export function NotFoundPage() {
   return (
-    <BlockedScreen
-      title="Page not found"
-      backTo="/"
-      message="That page does not exist."
-    />
+    <Page title="Page not found" width="narrow">
+      <ButtonLink kind="primary" to="/">Back to play</ButtonLink>
+    </Page>
   );
 }

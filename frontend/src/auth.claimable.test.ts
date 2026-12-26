@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  accountPlayerName,
   matchingClaimablePlayers,
   type ClaimableGame,
 } from './auth';
+
+describe('Player name for a signed-in account', () => {
+  it('prefills a name that fits both online and in-person games', () => {
+    const user = { firstName: 'A'.repeat(20), lastName: 'B'.repeat(19), username: 'ab' };
+    expect(accountPlayerName(user)).toBe(`${user.firstName} ${user.lastName}`);
+    expect(accountPlayerName({ ...user, lastName: `${user.lastName}b` })).toBe('ab');
+  });
+});
 
 function game(players: ClaimableGame['players']): ClaimableGame {
   return {

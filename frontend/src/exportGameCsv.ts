@@ -1,4 +1,5 @@
 import type { GameDetail, GameNote } from './api';
+import { publicGameName } from './components/gameLabel';
 
 export const GAME_EXPORT_HEADER = [
   'Game Number',
@@ -56,7 +57,7 @@ export function gameExportDate(game: GameDetail): string {
 export function gameExportFilename(
   game: GameDetail,
   gameNumber = 1,
-  ext: 'csv' | 'xml' | 'json' = 'csv',
+  ext: 'csv' | 'xml' | 'json' | 'png' = 'csv',
 ): string {
   return `oh-heck-${gameExportDate(game)}-game-${gameNumber}.${ext}`;
 }
@@ -137,7 +138,7 @@ export function buildGameExportDoc(
     version: 1,
     gameNumber,
     gameDate: gameExportDate(game),
-    name: game.name,
+    name: publicGameName(game),
     notes: noteTexts(game.notes),
     rows: buildGameExportRows(game, gameNumber),
   };

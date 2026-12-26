@@ -1,12 +1,13 @@
-import { Link } from 'react-router-dom';
+import { Check } from 'lucide-react';
+import { gameLabel } from './gameLabel';
 import {
   matchingClaimablePlayers,
   type ClaimableGame,
 } from '../auth';
 import {
   cn,
+  ListAction,
   listItem,
-  listItemChevron,
   listItemMeta,
   listItemStatus,
   listItemTitle,
@@ -16,31 +17,30 @@ export function ClaimableGameCard({
   game,
   user,
   selected,
+  disabled,
   onToggle,
 }: {
   game: ClaimableGame;
   user: { username: string; firstName: string; lastName: string };
   selected?: boolean;
+  disabled?: boolean;
   onToggle?: (gameId: string) => void;
 }) {
   const matchNames = matchingClaimablePlayers(game, user).map((p) => p.name);
   const status = formatGameStatus(game.status);
   const when = formatDate(game.finishedAt ?? game.createdAt);
+  const { title, customName, players } = gameLabel(game);
   const body = (
     <>
       <div className="min-w-0">
-        <p className={cn(listItemTitle, 'truncate', selected && 'font-bold')}>
-          {game.name ?? 'Game'}
+        <p className={cn(listItemTitle, 'truncate', selected && 'font-bold')} title={title}>
+          {title}
         </p>
-        <p className={cn(listItemMeta, 'truncate')}>
-          {game.players.map((p) => p.name).join(', ')}
-        </p>
-        <p className={listItemStatus}>
+        {customName && <p className={cn(listItemMeta, 'truncate')}>{players}</p>}
+        <p className={cn(listItemStatus, 'wrap-anywhere')}>
           {status}
           {when ? ` · ${when}` : ''}
-          {matchNames.length > 0
-            ? ` · Unclaimed seat ${matchNames.join(', ')}`
-            : ''}
+          {matchNames.length > 0 && ` · As ${matchNames.join(', ')}`}
         </p>
       </div>
       {onToggle ? (
@@ -51,13 +51,9 @@ export function ClaimableGameCard({
           )}
           aria-hidden
         >
-          {selected ? '✓' : ''}
+          {selected && <Check size={16} />}
         </span>
-      ) : (
-        <span className={listItemChevron} aria-hidden>
-          ›
-        </span>
-      )}
+      ) : null}
     </>
   );
 
@@ -67,10 +63,11 @@ export function ClaimableGameCard({
         type="button"
         className={cn(
           listItem,
-          'w-full cursor-pointer border-0 bg-transparent px-0 text-left',
-          selected && 'bg-sand-100',
+          'w-full cursor-pointer text-left',
+          selected ? 'bg-mint' : 'hover:bg-surface-2',
         )}
         aria-pressed={selected === true}
+        disabled={disabled}
         onClick={() => onToggle(game.id)}
       >
         {body}
@@ -79,13 +76,9 @@ export function ClaimableGameCard({
   }
 
   return (
-    <Link
-      to={`/games/${game.id}`}
-      state={{ from: 'account' }}
-      className={cn(listItem, 'bg-transparent px-0')}
-    >
+    <ListAction to={`/games/${game.id}`} state={{ from: 'account' }}>
       {body}
-    </Link>
+    </ListAction>
   );
 }
 

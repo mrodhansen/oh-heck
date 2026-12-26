@@ -1,4 +1,5 @@
 import type { GameDetail } from '../api';
+import { publicGameName } from '../components/gameLabel';
 import {
   buildRunningTotals,
   requireRunningTotal,
@@ -51,7 +52,7 @@ export function toCastBoardMessage(game: GameDetail): CastBoardMessage {
   const runningTotals = buildRunningTotals(game.rounds);
   return {
     type: 'board',
-    name: game.name?.trim() || 'Oh Heck',
+    name: publicGameName(game)?.trim() || 'Oh Heck',
     statusLine: tvGameStatus(game),
     players: game.players.map((p) => ({ id: p.id, name: p.name })),
     standings: [...game.standings]

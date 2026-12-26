@@ -1,18 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Download, UserRound, UserRoundCheck } from 'lucide-react';
 import { api, GameDetail } from '../api';
 import { toUserMessage } from '../api/errors';
+import { kvSet, LAST_OPENED_GAME } from '../offline/db';
+import { isStandaloneGame } from '../offline/gameList';
 import { hasGameNotes } from '../offline/notes';
-import { NumberStepper } from '../components/NumberStepper';
+import { GameHeader, type GameTab } from '../components/GameHeader';
+import { SyncStatus } from '../components/SyncStatus';
+import { gameLabel } from '../components/gameLabel';
+import { RoundHeader } from '../components/RoundHeader';
+import { TurnEditor } from '../components/TurnEditor';
 import { Scoreboard } from '../components/Scoreboard';
-import { CastScoreboardButton } from '../components/CastScoreboardButton';
+import { ShareGameButton } from '../components/ShareGameButton';
 import { EditRoundModal } from '../components/EditRoundModal';
 import { GameNotes } from '../components/GameNotes';
 import { SuperScorerPlay } from '../components/SuperScorerPlay';
-import { SuperScorerTrump } from '../components/SuperScorerTrump';
+import { CardEntry } from '../components/CardPicker';
 import { BidReadyScreen } from '../components/BidReadyScreen';
 import { BlockedScreen } from '../components/BlockedScreen';
-import { suitGlyph } from '../live/cards';
 import { hasTrumpCard } from '../offline/superPlay';
 import { forbiddenLastBid as computeForbiddenLast } from '../offline/rules';
 import { buildBidPayload, buildTrickPayload } from '../offline/payloads';
@@ -22,76 +28,41 @@ import {
   lastBidBlocked,
   trickSumBlocked,
 } from '../offline/turnContinue';
-import { onSyncChange } from '../offline/sync';
-import { useSocketRoom } from '../useSocketRoom';
-import { useAuth } from '../useAuth';
+import { signInLink, useAuth } from '../useAuth';
+import { useGameData } from './useSyncedData';
 import {
   downloadGameCsv,
   downloadGameJson,
   downloadGameXml,
 } from '../exportGameCsv';
 import {
-  actionBar,
-  actionStack,
-  banner,
-  bannerOk,
-  btnClass,
-  card,
-  cn,
-  empty,
-  gameScreen,
-  gameTabClass,
-  gameTabs,
-  gameTopbar,
-  hint,
-  iconBtn,
-  iconBtnSpacer,
-  lede,
-  modal,
-  modalBackdrop,
-  modeCard,
-  modeCardMeta,
-  modeCardTitle,
-  muted,
-  pageFit,
-  pageFitBody,
-  pageFitHeader,
-  pageTitle,
-  panelScroll,
-  phaseDealer,
-  phaseDot,
-  phaseHeader,
-  phaseSub,
-  phaseTitle,
-  phaseTotal,
-  playLayout,
-  playMiddle,
-  row,
-  sectionTitle,
-  stack,
-  stackSm,
-  turnCardBody,
-  turnCardClass,
-  turnCardHead,
-  turnList,
+  ActionTile, Button, ButtonLink, cn, Dialog, gameScreen, Notice,
+  Page, Panel, panelScroll, playLayout, RetryNotice, row, stack,
 } from '../ui';
 
-function navFrom(state: unknown): 'stats' | 'account' | null {
-  if (typeof state !== 'object' || state === null || !('from' in state)) {
-    return null;
+function backDestination(state: unknown, game: GameDetail | null, goBack: () => void) {
+  if (typeof state === 'object' && state && 'from' in state) {
+    if (state.from === 'chat') {
+      return 'chatId' in state && typeof state.chatId === 'string'
+        ? `/stats/chat?chat=${encodeURIComponent(state.chatId)}`
+        : '/stats/chat';
+    }
+    if (state.from === 'stats') return goBack;
+    if (state.from === 'account') return '/account';
+    if (state.from === 'home') return '/';
+    if (state.from === 'history') return '/play/single';
   }
-  if (state.from === 'stats' || state.from === 'account') return state.from;
-  return null;
+  return game?.tournamentId ? `/play/tournaments/${game.tournamentId}` : '/play/single';
 }
 
 export function GamePage() {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
-  const { user } = useAuth();
-  const [game, setGame] = useState<GameDetail | null>(null);
+  const navigate = useNavigate();
+  const { user, loading: checkingAccount } = useAuth();
+  const { data: game, update: setGame, error: loadError, refresh } = useGameData(id);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'play' | 'board' | 'notes'>('play');
+  const [selectedTab, setTab] = useState<GameTab>('play');
   const [editRound, setEditRound] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [pickingClaim, setPickingClaim] = useState(false);
@@ -102,36 +73,11 @@ export function GamePage() {
   const [claimBusy, setClaimBusy] = useState(false);
   const [claimMessage, setClaimMessage] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!id) return;
-    const data = await api.getGame(id);
-    setGame(data);
-  }, [id]);
-
+  const resumeId = game && isStandaloneGame(game) && game.status !== 'COMPLETED' ? game.id : null;
   useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    load()
-      .catch((e: unknown) => {
-        if (alive) setError(toUserMessage(e, 'Could not load game'));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [load]);
-
-  useSocketRoom(id ? `game:${id}` : null, 'game:update', () => {
-    void load().catch((e: unknown) =>
-      setError(toUserMessage(e, 'Could not refresh game')),
-    );
-  });
-
-  useEffect(() => onSyncChange(() => {
-    void load().catch(() => undefined);
-  }), [load]);
+    if (!resumeId) return;
+    void kvSet(LAST_OPENED_GAME, resumeId).catch(() => setError('Couldn’t save this game’s shortcut on Home.'));
+  }, [resumeId]);
 
   const current = useMemo(() => {
     if (!game || game.currentRound == null) return null;
@@ -162,12 +108,6 @@ export function GamePage() {
   useEffect(() => {
     setShowBidRecap(false);
   }, [current?.id, game?.currentRound]);
-
-  useEffect(() => {
-    if (game?.phase === 'completed' || game?.status === 'COMPLETED') {
-      setTab((t) => (t === 'play' ? 'board' : t));
-    }
-  }, [game?.phase, game?.status]);
 
   const bidOrder = current?.bidOrderPlayerIds ?? [];
   const handSize = current?.handSize ?? 0;
@@ -229,27 +169,28 @@ export function GamePage() {
     return current.entries.reduce((sum, e) => sum + (e.bid ?? 0), 0);
   }, [current]);
 
-  if (loading) {
-    return <BlockedScreen title="Game" backTo="/play/single" loading />;
-  }
-  if (!game && error) {
-    return (
-      <BlockedScreen title="Game" backTo="/play/single" message={error} />
-    );
-  }
+  const back = backDestination(location.state, game, () => navigate(-1));
   if (!game) {
     return (
-      <BlockedScreen
-        title="Game"
-        backTo="/play/single"
-        message="Game not found"
-      />
+      <>
+        <SyncStatus />
+        <BlockedScreen
+          title="Game"
+          backTo={back}
+          loading={!loadError}
+          message={loadError}
+          onRetry={refresh}
+        />
+      </>
     );
   }
 
   const phase = game.phase;
   const isFinished = phase === 'completed' || game.status === 'COMPLETED';
-  const canTakeNotes = game.playMode !== 'ONLINE';
+  const inPerson = game.playMode !== 'ONLINE';
+  const canPlay = inPerson && !isFinished;
+  const canEdit = inPerson && !game.prelimEditsLocked;
+  const tab = !inPerson || (isFinished && selectedTab === 'play') ? 'board' : selectedTab;
   const bidIllegal =
     lastBidValue !== undefined &&
     forbiddenLast !== null &&
@@ -393,12 +334,15 @@ export function GamePage() {
     ? game.players.some((p) => p.userId === user.id)
     : false;
   const unclaimed = game.players.filter((p) => !p.userId);
-  const canClaim = !alreadyClaimed && unclaimed.length > 0;
+  const canClaim = isFinished && !checkingAccount && !alreadyClaimed && unclaimed.length > 0;
+  const { customName } = gameLabel(game);
+  const choosingTrump = game.superScorer && phase === 'bidding' && !hasTrumpCard(current?.trumpCard);
+  const phaseLabel = choosingTrump ? 'Choose trump'
+    : phase === 'bidding' ? 'Bidding' : game.superScorer ? 'Play' : 'Scoring';
 
   if (pickingClaim) {
     return (
       <ClaimGameScreen
-        gameName={game.name}
         players={unclaimed}
         pending={pendingClaim}
         busy={claimBusy}
@@ -432,153 +376,85 @@ export function GamePage() {
 
   return (
     <div className={gameScreen}>
-      <header className={gameTopbar}>
-        <Link
-          to={
-            navFrom(location.state) === 'stats'
-              ? '/stats'
-              : navFrom(location.state) === 'account'
-                ? '/account'
-                : game.tournamentId
-                  ? `/play/tournaments/${game.tournamentId}`
-                  : '/play/single'
-          }
-          state={
-            navFrom(location.state) === 'stats'
-              ? { tab: 'games' }
-              : undefined
-          }
-          className={iconBtn}
-          aria-label="Back"
-        >
-          ←
-        </Link>
-        <div className={gameTabs}>
-          {!isFinished && (
-            <button
-              type="button"
-              className={gameTabClass(tab === 'play')}
-              onClick={() => setTab('play')}
-            >
-              Play
-            </button>
-          )}
-          <button
-            type="button"
-            className={gameTabClass(tab === 'board')}
-            onClick={() => setTab('board')}
-          >
-            Board
-          </button>
-          {canTakeNotes && (
-            <button
-              type="button"
-              className={gameTabClass(tab === 'notes')}
-              onClick={() => setTab('notes')}
-              aria-label={
-                hasGameNotes(game.notes) ? 'Notes, has notes' : 'Notes'
-              }
-            >
-              Notes
-              {hasGameNotes(game.notes) ? (
-                <span
-                  className="mb-px ml-1 inline-block size-1.5 rounded-full bg-grey-700 align-middle"
-                  aria-hidden
-                />
-              ) : null}
-            </button>
-          )}
-        </div>
-        <div
-          className={iconBtnSpacer}
-          aria-hidden
+      <div className="@container grid shrink-0 grid-cols-1 items-center gap-2">
+        <GameHeader
+          back={back}
+          tab={tab}
+          onChange={setTab}
+          canPlay={canPlay}
+          notes={inPerson ? (hasGameNotes(game.notes) ? 'saved' : 'empty') : undefined}
+          board={game}
         />
-      </header>
+        <SyncStatus inGame />
+      </div>
+      {loadError && <RetryNotice onRetry={refresh}>{loadError}</RetryNotice>}
+      {error && <Notice>{error}</Notice>}
+      {claimMessage && <Notice tone="success">{claimMessage}</Notice>}
 
-      {error && (
-        <div className={cn(banner, 'shrink-0')}>{error}</div>
-      )}
-      {claimMessage && (
-        <div className={cn(bannerOk, 'shrink-0')}>{claimMessage}</div>
-      )}
-
-      {(isFinished || tab === 'board') && tab !== 'notes' && (
-        <div className={panelScroll}>
-          <div
-            className={cn(
-              card,
-              'mb-3 flex shrink-0 items-center gap-2',
-              !(isFinished && canClaim) && 'justify-end',
-            )}
-          >
-            {isFinished && canClaim ? (
-              <button
-                type="button"
-                className={cn(btnClass({ kind: 'primary' }), 'h-12 min-w-0 flex-1')}
-                onClick={() => {
-                  setError(null);
-                  setClaimMessage(null);
-                  if (!user) {
-                    setError('Sign in to claim this game.');
-                    return;
-                  }
-                  setPickingClaim(true);
-                }}
-              >
-                Claim game
-              </button>
-            ) : null}
-            <CastScoreboardButton game={game} />
-          </div>
+      {tab === 'board' && (
+        <div className={cn(panelScroll, stack)}>
+          {inPerson && !customName && !canClaim && (
+            <h1 className="sr-only">{isFinished ? 'Final scores' : 'Game scores'}</h1>
+          )}
+          {(customName || canClaim) && (
+            <div className={cn(row, 'shrink-0 justify-between')}>
+              {inPerson ? (
+                <h1 className="min-w-0 truncate font-display text-2xl tracking-tight" title={customName ?? undefined}>
+                  {customName ?? 'Final scores'}
+                </h1>
+              ) : (
+                <span className="min-w-0 truncate font-650">{customName}</span>
+              )}
+              {canClaim && (user ? (
+                <Button
+                  kind="primary"
+                  size="sm"
+                  onClick={() => {
+                    setError(null);
+                    setClaimMessage(null);
+                    setPickingClaim(true);
+                  }}
+                >
+                  <UserRoundCheck size={17} aria-hidden /> Claim game
+                </Button>
+              ) : (
+                <ButtonLink size="sm" {...signInLink}>Sign in to claim</ButtonLink>
+              ))}
+            </div>
+          )}
           <Scoreboard
             game={game}
-            onEditRound={
-              game.prelimEditsLocked
-                ? undefined
-                : (n) => setEditRound(n)
-            }
+            standingsAction={isFinished && <ShareGameButton game={game} />}
+            onEditRound={canEdit ? setEditRound : undefined}
           />
           {isFinished && (
-            <div className={cn(card, stackSm)}>
-              <button
-                type="button"
-                className={btnClass({ kind: 'ghost', block: true })}
-                onClick={() => downloadGameCsv(game)}
-              >
-                Export CSV
-              </button>
-              <button
-                type="button"
-                className={btnClass({ kind: 'ghost', block: true })}
-                onClick={() => downloadGameXml(game)}
-              >
-                Export XML
-              </button>
-              <button
-                type="button"
-                className={btnClass({ kind: 'ghost', block: true })}
-                onClick={() => downloadGameJson(game)}
-              >
-                Export JSON
-              </button>
+            <div className="flex shrink-0 flex-wrap items-center justify-center gap-1">
+              <span className="inline-flex items-center gap-1.5 text-meta font-medium text-muted">
+                <Download size={16} aria-hidden /> Export
+              </span>
+              <Button kind="ghost" size="sm" aria-label="Export CSV" onClick={() => downloadGameCsv(game)}>CSV</Button>
+              <Button kind="ghost" size="sm" aria-label="Export XML" onClick={() => downloadGameXml(game)}>XML</Button>
+              <Button kind="ghost" size="sm" aria-label="Export JSON" onClick={() => downloadGameJson(game)}>JSON</Button>
             </div>
           )}
         </div>
       )}
 
-      {tab === 'notes' && canTakeNotes && (
-        <GameNotes
-          notes={game.notes ?? []}
-          readOnly={isFinished}
-          onSave={async (notes) => {
-            const updated = await api.updateNotes(game.id, notes);
-            setGame(updated);
-          }}
-        />
+      {tab === 'notes' && (
+        <div className={cn(panelScroll, 'mx-auto w-full max-w-2xl')}>
+          <h1 className="sr-only">Game notes</h1>
+          <GameNotes
+            notes={game.notes ?? []}
+            readOnly={isFinished}
+            onSave={async (notes) => {
+              const updated = await api.updateNotes(game.id, notes);
+              setGame(updated);
+            }}
+          />
+        </div>
       )}
 
-      {!isFinished &&
-        tab === 'play' &&
+      {tab === 'play' &&
         current &&
         showBidRecap &&
         phase === 'tricks' &&
@@ -600,206 +476,71 @@ export function GamePage() {
                 last: pid === lastBidderId,
               };
             })}
-            buttonLabel="Go to scoring"
             onGoToScoring={() => setShowBidRecap(false)}
           />
         )}
 
-      {!isFinished &&
-        tab === 'play' &&
+      {tab === 'play' &&
         current &&
         !(showBidRecap && phase === 'tricks' && !game.superScorer) && (
         <div className={playLayout}>
-          <header className={phaseHeader}>
-            <h2 className={phaseTitle}>
-              {game.superScorer && !hasTrumpCard(current.trumpCard) && phase === 'bidding'
-                ? 'Choose trump'
-                : phase === 'bidding'
-                  ? 'Bidding'
-                  : game.superScorer
-                    ? 'Play'
-                    : 'Scoring'}
-            </h2>
-            <p className={phaseSub}>
-              Round {current.number}
-              <span className={phaseDot}>·</span>
-              {handSize} cards
-              {hasTrumpCard(current.trumpCard) && current.trumpCard ? (
-                <>
-                  <span className={phaseDot}>·</span>
-                  {suitGlyph(current.trumpCard.s)}
-                </>
-              ) : null}
-              {phase === 'tricks' && current.forceBurn ? (
-                <>
-                  <span className={phaseDot}>·</span>
-                  FB
-                </>
-              ) : null}
-            </p>
-            {phase === 'bidding' ? (
-              <>
-                <p className={phaseDealer}>
-                  {requireDealerName(game, current)} is dealer
-                </p>
-                <p className={phaseDealer}>
-                  {requireFirstPlayName(game, current)} is first bid
-                </p>
-              </>
-            ) : (
-              <p className={phaseDealer}>
-                {requireFirstPlayName(game, current)} is first play
-              </p>
-            )}
-            {!(
-              game.superScorer &&
-              !hasTrumpCard(current.trumpCard) &&
-              phase === 'bidding'
-            ) && (
-              <p className={phaseTotal}>
-                <strong>
-                  {phase === 'bidding' ? liveBidSum : totalBidsForRound}
-                </strong>{' '}
-                {(phase === 'bidding' ? liveBidSum : totalBidsForRound) <= 1
-                  ? 'has been bid'
-                  : 'have been bid'}
-              </p>
-            )}
-          </header>
-
-          {phase === 'bidding' &&
-            game.superScorer &&
-            !hasTrumpCard(current.trumpCard) && (
-              <SuperScorerTrump
-                saving={saving}
-                onSave={async (trumpCard) => {
-                  setError(null);
-                  setSaving(true);
-                  try {
-                    const updated = await api.setSuperPlay(
-                      game.id,
-                      current.number,
-                      { trumpCard, plays: [] },
-                    );
-                    setGame(updated);
-                  } catch (e) {
-                    setError(toUserMessage(e, 'Failed to save trump'));
-                  } finally {
-                    setSaving(false);
-                  }
-                }}
-              />
-            )}
-
-          {phase === 'bidding' &&
-            !(game.superScorer && !hasTrumpCard(current.trumpCard)) && (
-            <>
-              <div className={playMiddle}>
-                <div className={turnList}>
-                  {bidOrder.map((pid) => {
-                    const p = game.players.find((x) => x.id === pid);
-                    if (!p) throw new Error(`Missing player ${pid}`);
-                    const isActive = pid === expandedBidId;
-                    const locked = lockedBids[pid];
-                    const isLast = pid === lastBidderId;
-                    const display = isActive ? currentBid : locked;
-
-                    return (
-                      <div
-                        key={pid}
-                        className={turnCardClass({
-                          expanded: isActive,
-                          done: locked !== undefined,
-                          pending: locked === undefined,
-                          dealer: isLast && isActive,
-                        })}
-                      >
-                        <button
-                          type="button"
-                          className={turnCardHead}
-                          aria-expanded={isActive}
-                          onClick={() => expandBid(pid)}
-                        >
-                          <div className="flex min-w-0 flex-1 items-center gap-2">
-                            <span
-                              className={cn(
-                                'min-w-0 truncate font-semibold text-grey-900',
-                                isActive ? 'font-display text-mode' : 'text-btn',
-                              )}
-                            >
-                              {p.name}
-                            </span>
-                            {isLast && (
-                              <span className="shrink-0 text-kicker lowercase tracking-wide text-muted">
-                                last
-                              </span>
-                            )}
-                          </div>
-                          <div className="min-w-6 shrink-0 text-right font-display text-md tabular-nums">
-                            {display !== undefined ? (
-                              <strong className="font-bold text-grey-900">{display}</strong>
-                            ) : (
-                              <span className={muted}>—</span>
-                            )}
-                          </div>
-                        </button>
-
-                        {isActive && (
-                          <div className={turnCardBody}>
-                            {isLast && forbiddenLast !== null && (
-                              <p className="m-0 text-center text-meta text-danger">
-                                Cannot bid {forbiddenLast}
-                              </p>
-                            )}
-                            <NumberStepper
-                              value={currentBid}
-                              min={0}
-                              max={handSize}
-                              forbidden={isLast ? forbiddenLast : null}
-                              onChange={setBidValue}
-                            />
-                            {isLast && forbiddenLast !== null && (
-                              <button
-                                type="button"
-                                className={cn(
-                                  'self-center min-h-tap cursor-pointer rounded-btn border px-3 text-meta font-bold tracking-wide',
-                                  forceBurn
-                                    ? 'border-grey-800 bg-grey-800 text-sand-50'
-                                    : 'border-line-strong bg-surface-2 text-grey-800',
-                                )}
-                                aria-pressed={forceBurn}
-                                onClick={() => setForceBurn((v) => !v)}
-                              >
-                                Force burn
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className={actionStack}>
-                {error ? (
-                  <div className={cn(banner, 'shrink-0')}>{error}</div>
-                ) : null}
-                <div className="flex min-w-0 shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    className={cn(btnClass({ kind: 'primary' }), 'h-12 min-w-0 flex-1')}
-                    disabled={
-                      saving ||
-                      (bidsReady ? bidIllegal : !expandedBidId)
+          <RoundHeader
+            title={phaseLabel}
+            round={current.number}
+            handSize={handSize}
+            trump={current.trumpCard}
+            bids={choosingTrump ? undefined : phase === 'bidding' ? liveBidSum : totalBidsForRound}
+            forceBurn={phase === 'tricks' && current.forceBurn}
+          />
+          {choosingTrump && (
+            <div className={cn(panelScroll, 'mx-auto w-full max-w-xl')}>
+              <Panel>
+                <CardEntry
+                  usedKeys={new Set()}
+                  saving={saving}
+                  onPick={async (trumpCard) => {
+                    setError(null);
+                    setSaving(true);
+                    try {
+                      const updated = await api.setSuperPlay(
+                        game.id,
+                        current.number,
+                        { trumpCard, plays: [] },
+                      );
+                      setGame(updated);
+                    } catch (e) {
+                      setError(toUserMessage(e, 'Failed to save trump'));
+                    } finally {
+                      setSaving(false);
                     }
-                    onClick={bidsReady ? submitBids : continueBid}
-                  >
-                    {saving ? '…' : bidsReady ? 'Confirm bids' : 'Continue'}
-                  </button>
-                </div>
-              </div>
-            </>
+                  }}
+                />
+              </Panel>
+            </div>
+          )}
+
+          {phase === 'bidding' && !choosingTrump && (
+            <TurnEditor
+              phase="bidding"
+              players={bidOrder.map((id) => {
+                const player = game.players.find((p) => p.id === id);
+                if (!player) throw new Error(`Missing player ${id}`);
+                return player;
+              })}
+              activeId={expandedBidId}
+              locked={lockedBids}
+              value={currentBid}
+              max={handSize}
+              forbidden={forbiddenLast}
+              forceBurn={forceBurn}
+              onForceBurn={setForceBurn}
+              onChange={setBidValue}
+              onSelect={expandBid}
+              saving={saving}
+              ready={bidsReady}
+              blocked={bidIllegal}
+              onContinue={bidsReady ? submitBids : continueBid}
+            />
           )}
 
           {phase === 'tricks' && game.superScorer && (
@@ -827,107 +568,29 @@ export function GamePage() {
           )}
 
           {phase === 'tricks' && !game.superScorer && (
-            <>
-              <div className={playMiddle}>
-                <div className={turnList}>
-                  {bidOrder.map((pid) => {
-                    const e = current.entries.find((x) => x.playerId === pid);
-                    if (!e) throw new Error(`Missing entry ${pid}`);
-                    if (e.bid === null) {
-                      throw new Error(`Missing bid for ${e.playerName}`);
-                    }
-                    const isActive = pid === expandedTrickId;
-                    const locked = lockedTricks[pid];
-                    const display = isActive ? currentTricks : locked;
-
-                    return (
-                      <div
-                        key={pid}
-                        className={turnCardClass({
-                          expanded: isActive,
-                          done: locked !== undefined,
-                          pending: locked === undefined,
-                        })}
-                      >
-                        <button
-                          type="button"
-                          className={turnCardHead}
-                          aria-expanded={isActive}
-                          onClick={() => expandTrick(pid)}
-                        >
-                          <div className="flex min-w-0 flex-1 items-center gap-2">
-                            <span
-                              className={cn(
-                                'min-w-0 truncate font-semibold text-grey-900',
-                                isActive ? 'font-display text-mode' : 'text-btn',
-                              )}
-                            >
-                              {e.playerName}
-                            </span>
-                          </div>
-                          <div className="min-w-6 shrink-0 text-right font-display text-md tabular-nums">
-                            {display !== undefined ? (
-                              <strong className="font-bold text-grey-900">
-                                {display}
-                                <span className="text-meta font-semibold text-muted">
-                                  /{e.bid}
-                                </span>
-                              </strong>
-                            ) : (
-                              <span className={muted}>
-                                —
-                                <span className="text-meta font-semibold text-muted">
-                                  /{e.bid}
-                                </span>
-                              </span>
-                            )}
-                          </div>
-                        </button>
-
-                        {isActive && (
-                          <div className={turnCardBody}>
-                            <p className={cn(hint, 'm-0 text-center')}>
-                              {remainingTricks - currentTricks} left in round
-                            </p>
-                            <NumberStepper
-                              value={currentTricks}
-                              min={0}
-                              max={remainingTricks}
-                              ofTotal={e.bid}
-                              onChange={setTrickValue}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className={actionStack}>
-                {error ? (
-                  <div className={cn(banner, 'shrink-0')}>{error}</div>
-                ) : null}
-                <div className="flex min-w-0 shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    className={cn(btnClass({ kind: 'primary' }), 'h-12 min-w-0 flex-1')}
-                    disabled={
-                      saving ||
-                      (tricksReady ? !trickSumOk : !expandedTrickId)
-                    }
-                    onClick={tricksReady ? submitTricks : continueTricks}
-                  >
-                    {saving ? '…' : tricksReady ? 'Confirm tricks' : 'Continue'}
-                  </button>
-                </div>
-              </div>
-            </>
+            <TurnEditor
+              phase="tricks"
+              players={bidOrder.map((id) => {
+                const entry = current.entries.find((e) => e.playerId === id);
+                if (!entry || entry.bid === null) throw new Error(`Missing bid for ${id}`);
+                return { id, name: entry.playerName, bid: entry.bid };
+              })}
+              activeId={expandedTrickId}
+              locked={lockedTricks}
+              value={currentTricks}
+              max={remainingTricks}
+              onChange={setTrickValue}
+              onSelect={expandTrick}
+              saving={saving}
+              ready={tricksReady}
+              blocked={!trickSumOk}
+              onContinue={tricksReady ? submitTricks : continueTricks}
+            />
           )}
         </div>
       )}
 
-      {editRound != null && (
+      {canEdit && editRound != null && (
         <EditRoundModal
           game={game}
           roundNumber={editRound}
@@ -943,7 +606,6 @@ export function GamePage() {
 }
 
 function ClaimGameScreen({
-  gameName,
   players,
   pending,
   busy,
@@ -953,7 +615,6 @@ function ClaimGameScreen({
   onCancelConfirm,
   onConfirm,
 }: {
-  gameName: string | null;
   players: { id: string; name: string }[];
   pending: { id: string; name: string } | null;
   busy: boolean;
@@ -964,80 +625,35 @@ function ClaimGameScreen({
   onConfirm: () => void;
 }) {
   return (
-    <div className={pageFit}>
-      <div className={pageFitHeader}>
-        <h2 className={pageTitle}>Claim game</h2>
-        <p className={lede}>
-          Who did you play as
-          {gameName ? ` in ${gameName}` : ''}? The table name stays the same.
-        </p>
-      </div>
-      <div className={cn(pageFitBody, stack)}>
-        {error && <div className={banner}>{error}</div>}
-        {players.length === 0 ? (
-          <div className={empty}>No unclaimed seats left.</div>
-        ) : (
-          <div className={stackSm}>
-            {players.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={modeCard}
-                disabled={busy}
-                onClick={() => onPick({ id: p.id, name: p.name })}
-              >
-                <span className={modeCardTitle}>{p.name}</span>
-                <span className={modeCardMeta}>Tap to claim this seat</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className={actionBar}>
-        <button
-          type="button"
-          className={btnClass({ kind: 'ghost', block: true })}
-          disabled={busy}
-          onClick={onCancel}
-        >
-          Cancel
-        </button>
+    <Page
+      title="Claim game"
+      back={onCancel}
+      subtitle="Who did you play as?"
+      error={!pending ? error : null}
+    >
+      <SyncStatus />
+      {players.length === 0 && <p>No unclaimed seats.</p>}
+      <div className="grid gap-3 tablet:grid-cols-2">
+        {players.map((p) => (
+          <ActionTile
+            key={p.id}
+            title={p.name}
+            icon={UserRound}
+            disabled={busy}
+            onClick={() => onPick(p)}
+          />
+        ))}
       </div>
       {pending && (
-        <div
-          className={modalBackdrop}
-          onClick={busy ? undefined : onCancelConfirm}
-        >
-          <div className={cn(modal, stack)} onClick={(e) => e.stopPropagation()}>
-            <p className={cn(sectionTitle, 'm-0')}>
-              Claim this game?
-            </p>
-            <p className="m-0">
-              Are you sure you want to claim {possessive(pending.name)} game?
-              These stats will count as yours.
-            </p>
-            <div className={cn(row, 'gap-2')}>
-              <button
-                type="button"
-                className={btnClass({ kind: 'ghost' })}
-                disabled={busy}
-                onClick={onCancelConfirm}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={cn(btnClass({ kind: 'primary' }), 'flex-1')}
-                disabled={busy}
-                onClick={onConfirm}
-              >
-                {busy ? '…' : 'Yes, claim'}
-              </button>
-            </div>
-          </div>
-        </div>
+        <Dialog title="Claim this game?" busy={busy} onClose={onCancelConfirm}>
+          <p className="wrap-anywhere">{possessive(pending.name)} stats will count as yours.</p>
+          {error && <Notice>{error}</Notice>}
+          <Button kind="primary" block disabled={busy} onClick={onConfirm}>
+            {busy ? 'Claiming…' : 'Claim game'}
+          </Button>
+        </Dialog>
       )}
-    </div>
+    </Page>
   );
 }
 
@@ -1054,19 +670,6 @@ function requireFirstPlayName(
     round.entries.find((e) => e.isFirstBidder)?.playerName;
   if (!name) {
     throw new Error('Missing first play player');
-  }
-  return name;
-}
-
-function requireDealerName(
-  game: GameDetail,
-  round: NonNullable<GameDetail['rounds'][number]>,
-): string {
-  const name = game.players.find(
-    (p) => p.id === round.dealerPlayerId || p.seatIndex === round.dealerSeat,
-  )?.name;
-  if (!name) {
-    throw new Error('Missing dealer');
   }
   return name;
 }

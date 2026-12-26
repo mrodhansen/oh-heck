@@ -7,7 +7,7 @@ function buttonsInGroup(html: string, label: 'Rank' | 'Suit'): string[] {
     new RegExp(`aria-label="${label}"[^>]*>(.*?)</div>`),
   );
   if (!match) {
-    throw new Error(`Missing ${label} radiogroup`);
+    throw new Error(`Missing ${label} choices`);
   }
   return [...match[1]!.matchAll(/<button\b[^>]*>.*?<\/button>/g)].map(
     (m) => m[0],

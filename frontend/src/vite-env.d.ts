@@ -22,9 +22,12 @@ type CastContextLike = {
   }): void;
   requestSession(): Promise<void>;
   getCurrentSession(): CastSessionLike | null;
+  addEventListener(type: string, handler: () => void): void;
+  removeEventListener(type: string, handler: () => void): void;
 };
 
 type CastFrameworkLike = {
+  CastContextEventType: { SESSION_STATE_CHANGED: string };
   CastContext: {
     getInstance(): CastContextLike;
   };
