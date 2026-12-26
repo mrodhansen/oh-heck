@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { gameExportFilename } from './exportGameCsv';
+import { scorecardLayout } from './gameShareImage';
 import { createLocalGame, localSetBids, localSetTricks } from './offline/localEngine';
 import { createGameNote } from './offline/notes';
 import { gameLinkNotice, gameScorecard, nativeGameShare } from './shareGame';
@@ -119,6 +120,50 @@ describe('Shared scorecard', () => {
     expect(gameLinkNotice({ ...game, prelimEditsLocked: true })).toBe('Anyone with the link can view notes.');
     expect(gameLinkNotice({ ...game, notes: [], prelimEditsLocked: true })).toBeNull();
     expect(gameLinkNotice({ ...game, playMode: 'ONLINE' })).toBeNull();
+  });
+});
+
+describe('Exported standings', () => {
+  it('lists every player once and steps down the first three places on every table size', () => {
+    const names = ['Alex', 'Bo', 'Cam', 'Drew', 'Eli', 'Flo', 'Gus'];
+    for (let count = 2; count <= names.length; count++) {
+      const game = playGame(names.slice(0, count), (round) => Math.min(round, count - 1));
+      const { standings } = gameScorecard(game);
+      const { height, rows } = scorecardLayout(standings);
+      expect(rows.map((row) => row.player)).toEqual(standings);
+      expect(rows.map((row) => row.rank)).toEqual([
+        ...Array.from({ length: count - 1 }, (_, i) => String(i + 1)), 'L',
+      ]);
+      expect(height).toBe(1080 + 90 * Math.max(count - 4, 0));
+      for (let i = 1; i < rows.length; i++) {
+        const previous = rows[i - 1];
+        expect(rows[i].top).toBeGreaterThanOrEqual(previous.top + previous.height);
+        if (i <= 3) {
+          expect(rows[i].height).toBeLessThan(previous.height);
+          expect(rows[i].nameSize).toBeLessThan(previous.nameSize);
+        }
+      }
+      const last = rows[count - 1];
+      expect(last.top + last.height).toBeLessThan(height);
+    }
+  });
+
+  it('shares first place equally and keeps the skipped rank out of the image', () => {
+    const game = playGame(['Alex', 'Bo', 'Cam', 'Drew'], (round) => round === 1 ? 1 : 0);
+    const { rows } = scorecardLayout(gameScorecard(game).standings);
+    expect(rows.map((row) => row.rank)).toEqual(['1', '1', '3', 'L']);
+    expect(rows[0].height).toBe(rows[1].height);
+    expect(rows[0].nameSize).toBe(rows[1].nameSize);
+    expect(rows[1].nameSize).toBeGreaterThan(rows[2].nameSize);
+  });
+
+  it('marks everyone tied for last with L unless the whole table tied for first', () => {
+    // These hands split the penalty for missing a zero bid evenly between two seats.
+    const split = (round: number) => round <= 5 || round === 11 ? 0 : 1;
+    const tiedLast = gameScorecard(playGame(['Alex', 'Bo', 'Cam'], split));
+    const tiedFirst = gameScorecard(playGame(['Alex', 'Bo'], split));
+    expect(scorecardLayout(tiedLast.standings).rows.map((row) => row.rank)).toEqual(['1', 'L', 'L']);
+    expect(scorecardLayout(tiedFirst.standings).rows.map((row) => row.rank)).toEqual(['1', '1']);
   });
 });
 
